@@ -1,0 +1,64 @@
+// Instead of the work area when VibeWiFi cannot see the air: location access off, no Wi-Fi
+// adapter, WLAN AutoConfig stopped, the radio off. One panel, the way out, and when it looks
+// again.
+
+import { Theme, Type, Chamfer, Button, ButtonKind } from "@vibeware";
+import { PanelInfo } from "types.slint";
+
+export component BlockedPanel inherits Rectangle {
+    in property <PanelInfo> p;
+    in property <bool> inert;
+    callback clicked();
+    // On the window's own background (surface): one fill per region.
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Chamfer {
+                width: 520px;
+                height: lay.preferred-height;
+                cut: Theme.cut;
+                fill: Theme.bg;
+                stroke: Theme.line;
+                accessible-role: groupbox;
+                accessible-label: root.p.title;
+                lay := VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+                    Text {
+                        text: root.p.title;
+                        font-size: Type.body;
+                        font-weight: Type.strong;
+                        color: Theme.ink;
+                    }
+                    Text {
+                        text: root.p.text;
+                        font-size: Type.small;
+                        color: Theme.ink-2;
+                        wrap: word-wrap;
+                        min-height: self.preferred-height;
+                    }
+                    if root.p.button != "": HorizontalLayout {
+                        alignment: start;
+                        padding-top: 4px;
+                        Button {
+                            text: root.p.button;
+                            kind: ButtonKind.primary;
+                            inert: root.inert;
+                            clicked => { root.clicked(); }
+                        }
+                    }
+                    Text {
+                        text: root.p.note;
+                        font-family: Type.mono;
+                        font-size: Type.small;
+                        color: Theme.ink-3;
+                        wrap: word-wrap;
+                        min-height: self.preferred-height;
+                    }
+                }
+            }
+        }
+    }
+}

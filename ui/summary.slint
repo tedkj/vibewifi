@@ -1,0 +1,113 @@
+// The answer first: where you are connected, how many networks, the busiest channel and the
+// last scan, in VibeWare's tile look under the bar.
+
+import { Theme, Type, Chamfer, TipArea } from "@vibeware";
+import { SummaryInfo } from "types.slint";
+
+component Tile inherits Chamfer {
+    in property <string> caption;
+    in property <string> value;
+    in property <string> sub;
+    in property <string> tip;
+    in property <color> value-color: Theme.ink;
+    in property <color> sub-color: Theme.ink-3;
+    in property <bool> mono-value;
+    fill: Theme.surface;
+    stroke: Theme.line;
+    height: 44px;
+    // One node per tile: "Busiest channel, 36, 5 GHz · 9 networks".
+    accessible-role: text;
+    accessible-label: root.caption;
+    accessible-value: root.value;
+    accessible-description: root.tip != "" ? root.sub + ". " + root.tip : root.sub;
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: root.caption;
+            font-family: Type.mono;
+            font-size: Type.small;
+            color: Theme.ink-3;
+            accessible-role: none;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.value;
+                font-family: root.mono-value ? Type.mono : Type.ui;
+                font-size: Type.body;
+                font-weight: Type.strong;
+                color: root.value-color;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: min(self.preferred-width, 40px);
+                accessible-role: none;
+            }
+            if root.sub != "": Text {
+                text: root.sub;
+                font-family: Type.mono;
+                font-size: Type.small;
+                color: root.sub-color;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 20px;
+                accessible-role: none;
+            }
+        }
+    }
+    if root.tip != "": TipArea {
+        tooltip: root.tip;
+    }
+}
+
+export component SummaryStrip inherits Rectangle {
+    in property <SummaryInfo> s;
+    height: 64px;
+    background: Theme.bg;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 4;
+            min-width: 240px;
+            Tile { caption: "CONNECTED"; value: root.s.conn; sub: root.s.conn-sub; tip: root.s.conn-tip; value-color: root.s.conn-on ? Theme.ink : Theme.ink-3; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 2;
+            min-width: 150px;
+            Tile { caption: "NETWORKS"; value: root.s.nets; sub: root.s.nets-sub; mono-value: true; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 2;
+            min-width: 170px;
+            Tile { caption: "BUSIEST CHANNEL"; value: root.s.busy; sub: root.s.busy-sub; tip: root.s.busy-tip; mono-value: true; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 2;
+            min-width: 170px;
+            Tile {
+                caption: "LAST SCAN";
+                value: root.s.scan;
+                sub: root.s.scan-sub;
+                tip: root.s.scan-tip;
+                mono-value: true;
+                sub-color: root.s.scan-warn ? Theme.warn-text : Theme.ink-3;
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+}

@@ -1,0 +1,117 @@
+// The rows and records Rust hands the window, and the chart's colour series. Every string is
+// formatted in Rust; the .slint files only lay them out.
+
+import { Theme } from "@vibeware";
+
+// The plotted networks' colours, by slot (0..5): the accent first, then hues that keep apart
+// from it and from each other in both themes. Status colours are not among them.
+export global Series {
+    pure public function color(i: int) -> color {
+        if (Theme.dark) {
+            return i == 0 ? #7d95ff : i == 1 ? #4cc4bf : i == 2 ? #c58af0 : i == 3 ? #d6c25a : i == 4 ? #f28fb0 : #a3acb8;
+        }
+        return i == 0 ? #2b46c4 : i == 1 ? #0f8a85 : i == 2 ? #8a3fbf : i == 3 ? #7d6b0e : i == 4 ? #c2436e : #5b6573;
+    }
+}
+
+// One row of the table.
+export struct BssRow {
+    id: string,          // the BSSID: what a click selects
+    ssid: string,
+    hidden: bool,
+    escaped: bool,       // the SSID holds escapes (\xE9, \u{202E})
+    bssid: string,
+    vendor: string,
+    signal: string,      // "-51 dBm"
+    bar: float,          // 0..1
+    band: string,
+    channel: string,
+    width: string,
+    phy: string,
+    security: string,
+    weak: bool,
+    seen: string,        // "now", "40 s ago"
+    fresh: bool,
+    connected: bool,
+    own: bool,           // the connected network's other BSSs (same SSID)
+    series: int,         // its colour slot when plotted, else -1
+    selected: bool,
+    a11y: string,        // what a screen reader says about the row
+}
+
+export struct SummaryInfo {
+    conn: string,
+    conn-sub: string,
+    conn-tip: string,
+    conn-on: bool,
+    nets: string,
+    nets-sub: string,
+    busy: string,
+    busy-sub: string,
+    busy-tip: string,
+    scan: string,
+    scan-sub: string,
+    scan-warn: bool,
+    scan-tip: string,
+}
+
+// "CHANNEL   5 GHz · 100 · 5500 MHz".
+export struct Pair {
+    key: string,
+    value: string,
+    warn: bool,
+}
+
+export struct DetailInfo {
+    shown: bool,
+    id: string,
+    title: string,
+    escaped: bool,
+    connected: bool,
+    own: bool,
+    bssid: string,
+    vendor: string,
+    series: int,
+}
+
+// A text placed on a chart, in its box's pixels.
+export struct ChartLabel {
+    x: float,
+    y: float,
+    w: float,
+    text: string,
+    accent: bool,
+}
+
+// The channel view: its path layers in the plot's pixels, and its words.
+export struct ChanInfo {
+    title: string,
+    sub: string,
+    empty: string,
+    a11y: string,
+    grid: string,
+    dfs: string,
+    others: string,
+    stale: string,
+    selected: string,
+    connected: string,
+}
+
+// One plotted network under the signal chart.
+export struct LegendItem {
+    id: string,
+    series: int,
+    ssid: string,
+    bssid: string,
+    value: string,       // "-51 dBm", "not seen for 40 s"
+    seen: bool,
+}
+
+// Instead of the table: why VibeWiFi cannot see the air, and the way out.
+export struct PanelInfo {
+    shown: bool,
+    title: string,
+    text: string,
+    button: string,      // "" for none
+    note: string,
+}

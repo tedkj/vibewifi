@@ -1,0 +1,142 @@
+// The top bar: the interface (when there are several), the band filter, the SSID filter, the
+// table / channel view switch, Refresh, Export CSV, theme and About. It draws; Rust decides.
+
+import { Theme, Type, Icons, Button, ButtonKind, IconButton, Select, Field, Segmented } from "@vibeware";
+import { Brand } from "brand.slint";
+import { AppIcons } from "app-icons.slint";
+
+export component TopBar inherits Rectangle {
+    in property <[string]> interfaces;
+    in property <int> interface;
+    in property <int> band;
+    in-out property <string> filter;
+    in property <bool> show-view;
+    in property <int> view;
+    in property <bool> can-export;
+    in property <bool> inert;
+
+    callback interface-picked(int);
+    callback band-picked(int);
+    callback filter-edited(string);
+    // Escape in the filter: true when it cleared the filter.
+    callback filter-escaped() -> bool;
+    callback view-picked(int);
+    callback refresh();
+    callback export-csv();
+    callback toggle-theme();
+    callback about();
+
+    height: 48px;
+    background: Theme.bg;
+
+    public function focus-filter() {
+        field.focus-input();
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 8px;
+        Brand {}
+        Rectangle { width: 6px; }
+        if root.interfaces.length > 1: VerticalLayout {
+            alignment: center;
+            Select {
+                width: 220px;
+                label: "Interface";
+                options: root.interfaces;
+                selected: root.interface;
+                controlled: true;
+                inert: root.inert;
+                changed(i) => { root.interface-picked(i); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Segmented {
+                label: "Band";
+                options: ["All", "2.4", "5", "6 GHz"];
+                selected: root.band;
+                controlled: true;
+                inert: root.inert;
+                changed(i) => { root.band-picked(i); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            field := Field {
+                width: 190px;
+                horizontal-stretch: 0;
+                a11y-name: "Filter";
+                placeholder: "Filter SSID, BSSID, vendor";
+                text <=> root.filter;
+                inert: root.inert;
+                edited(t) => { root.filter-edited(t); }
+                escaped => { root.filter-escaped() }
+            }
+        }
+        if root.show-view: VerticalLayout {
+            alignment: center;
+            Segmented {
+                label: "View";
+                options: ["Table", "Channels"];
+                selected: root.view;
+                controlled: true;
+                inert: root.inert;
+                changed(i) => { root.view-picked(i); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Refresh";
+                icon: Icons.refresh;
+                tooltip: "Scan now (F5)";
+                inert: root.inert;
+                clicked => { root.refresh(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: AppIcons.save;
+                label: "Export CSV";
+                tooltip: "Export CSV…";
+                enabled: root.can-export;
+                inert: root.inert;
+                clicked => { root.export-csv(); }
+            }
+        }
+        Rectangle {
+            width: 1px;
+            background: Theme.line;
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.theme;
+                label: "Theme";
+                tooltip: Theme.dark ? "Light theme" : "Dark theme";
+                inert: root.inert;
+                clicked => { root.toggle-theme(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.info;
+                label: "About";
+                tooltip: "About VibeWiFi";
+                inert: root.inert;
+                clicked => { root.about(); }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+}

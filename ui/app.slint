@@ -1,0 +1,322 @@
+// VibeWiFi's main window. Layout and drawing only; every decision is made in Rust.
+
+import { Theme, Type, TipLayer, Toast, ToastKind } from "@vibeware";
+import { AboutDialog, CheckRow } from "brand.slint";
+import { TopBar } from "topbar.slint";
+import { SummaryStrip } from "summary.slint";
+import { BssTable } from "table.slint";
+import { ChannelView } from "channels.slint";
+import { SignalChart, DetailPanel } from "bottom.slint";
+import { BlockedPanel } from "panel.slint";
+import { BssRow, SummaryInfo, Pair, DetailInfo, ChartLabel, ChanInfo, LegendItem, PanelInfo, Series } from "types.slint";
+
+export { BssRow, SummaryInfo, Pair, DetailInfo, ChartLabel, ChanInfo, LegendItem, PanelInfo, Series }
+
+export struct ToastItem {
+    id: int,
+    text: string,
+    kind: ToastKind,
+    action: string,
+}
+
+export component AppWindow inherits Window {
+    title: "VibeWiFi";
+    icon: @image-url("../assets/app-128.png");
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 1060px;
+    min-height: 640px;
+    // The table's colour: it covers most of the window (one fill per frame, VIBEWARE.md). The
+    // bars and panels draw their own.
+    background: Theme.surface;
+    default-font-family: Type.ui;
+    default-font-size: Type.small;
+    default-font-weight: Type.regular;
+
+    in property <string> version;
+    in property <string> status-left;
+    in property <bool> status-warn;
+    in property <string> status-right;
+    in property <[ToastItem]> toasts;
+    in-out property <bool> about-open;
+    // About's version line and its install check (the controller's words and states).
+    in property <string> about-line;
+    in property <[CheckRow]> check-rows;
+    in property <bool> checking;
+    in property <bool> checked;
+
+    // ---- the bar ----
+    in property <[string]> interfaces;
+    in property <int> interface;
+    in property <int> band;
+    in-out property <string> filter;
+    in property <bool> show-view;
+    in property <int> view;
+    in property <bool> can-export;
+
+    // ---- the work area ----
+    in property <SummaryInfo> summary;
+    in property <PanelInfo> blocked;
+    in property <bool> show-table: true;
+    in property <bool> show-chan;
+    in property <[BssRow]> rows;
+    in property <string> table-note;
+    in property <int> sort-key: 3;
+    in property <bool> sort-desc: true;
+    in property <int> scroll-to: -1;
+    in property <int> scroll-seq;
+    in property <ChanInfo> chan;
+    in property <[ChartLabel]> chan-x;
+    in property <[ChartLabel]> chan-y;
+    in property <[ChartLabel]> chan-names;
+    in property <[ChartLabel]> chan-dfs;
+    in property <bool> sig-shown;
+    in property <string> sig-grid;
+    in property <[string]> sig-lines;
+    in property <[ChartLabel]> sig-x;
+    in property <[ChartLabel]> sig-y;
+    in property <[LegendItem]> legend;
+    in property <string> sig-a11y;
+    in property <DetailInfo> detail;
+    in property <[Pair]> detail-left;
+    in property <[Pair]> detail-right;
+
+    callback toggle-theme();
+    // About: "Check this install" pressed (the controller runs it on a worker, once at a time),
+    // and the website link.
+    callback check-install();
+    callback open-site();
+    callback toast-action(int);
+    callback toast-dismissed(int);
+    // About closed: toasts behind it get their full time again (a toast in sight but out of
+    // reach must not expire).
+    callback dialogs-closed();
+    callback copy-text(string) -> bool;
+    callback interface-picked(int);
+    callback band-picked(int);
+    callback filter-edited(string);
+    callback filter-escaped() -> bool;
+    callback view-picked(int);
+    callback refresh();
+    callback export-csv();
+    callback row-clicked(string);
+    // A double-click on a row: it ends selected.
+    callback row-opened(string);
+    callback plot-toggled(string);
+    callback sort(int);
+    // A key nothing focused took: arrows, Home/End, Page Up/Down, Space, Escape, F5. True when
+    // Rust used it.
+    callback key(string, bool, bool) -> bool;
+    callback chan-resized(length, length);
+    callback chan-hover(float, float) -> string;
+    callback chan-clicked(float, float);
+    callback sig-resized(length, length);
+    callback legend-remove(string);
+    callback panel-clicked();
+    callback window-resized(length, length);
+
+    public function focus-table() {
+        table.focus-list();
+    }
+
+    changed about-open => {
+        if (!self.about-open) {
+            root.dialogs-closed();
+        }
+    }
+    changed width => { root.window-resized(self.width, self.height); }
+    changed height => { root.window-resized(self.width, self.height); }
+    init => { root.window-resized(self.width, self.height); }
+
+    property <bool> bottom: !root.blocked.shown && (root.sig-shown || root.detail.shown);
+
+    // Keys that come up from wherever the focus is (buttons, the table).
+    keys := FocusScope {
+        focus-on-click: false;
+        // The window's key catcher is no Tab stop: a Tab past a dialog's last button must not land
+        // here, where Escape would not reach the dialog (About v2 has three stops; 2026-11-04).
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if (root.about-open) {
+                return reject;
+            }
+            if (e.modifiers.control && (e.text == "f" || e.text == "F")) {
+                bar.focus-filter();
+                return accept;
+            }
+            if (root.key(e.text, e.modifiers.control, e.modifiers.shift)) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            bar := TopBar {
+                interfaces: root.interfaces;
+                interface: root.interface;
+                band: root.band;
+                filter <=> root.filter;
+                show-view: root.show-view;
+                view: root.view;
+                can-export: root.can-export;
+                inert: root.about-open;
+                interface-picked(i) => { root.interface-picked(i); }
+                band-picked(i) => { root.band-picked(i); }
+                filter-edited(t) => { root.filter-edited(t); }
+                filter-escaped => { root.filter-escaped() }
+                view-picked(i) => { root.view-picked(i); }
+                refresh => { root.refresh(); }
+                export-csv => { root.export-csv(); }
+                toggle-theme => { root.toggle-theme(); }
+                about => { root.about-open = true; }
+            }
+
+            SummaryStrip {
+                s: root.summary;
+            }
+
+            if root.blocked.shown: BlockedPanel {
+                vertical-stretch: 1;
+                p: root.blocked;
+                inert: root.about-open;
+                clicked => { root.panel-clicked(); }
+            }
+
+            ChannelView {
+                visible: root.show-chan && !root.blocked.shown;
+                vertical-stretch: self.visible && !root.show-table ? 1 : 0;
+                min-height: self.visible ? (root.show-table ? 280px : 160px) : 0px;
+                max-height: self.visible ? (root.show-table ? 280px : 100000px) : 0px;
+                c: root.chan;
+                x-labels: root.chan-x;
+                y-labels: root.chan-y;
+                names: root.chan-names;
+                dfs-labels: root.chan-dfs;
+                inert: root.about-open;
+                resized(w, h) => { root.chan-resized(w, h); }
+                hover(x, y) => { root.chan-hover(x, y) }
+                clicked(x, y) => { root.chan-clicked(x, y); }
+            }
+            if root.show-chan && root.show-table && !root.blocked.shown: Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+
+            table := BssTable {
+                visible: root.show-table && !root.blocked.shown;
+                vertical-stretch: self.visible ? 1 : 0;
+                min-height: 0px;
+                max-height: self.visible ? 100000px : 0px;
+                rows: root.rows;
+                empty-text: root.table-note;
+                sort-key: root.sort-key;
+                sort-desc: root.sort-desc;
+                scroll-to: root.scroll-to;
+                scroll-seq: root.scroll-seq;
+                inert: root.about-open;
+                row-clicked(id) => { root.row-clicked(id); }
+                row-opened(id) => { root.row-opened(id); }
+                plot-toggled(id) => { root.plot-toggled(id); }
+                sort(k) => { root.sort(k); }
+                key(t, c, s) => { root.key(t, c, s) }
+            }
+
+            // ---- the signal chart and the detail ----
+            if root.bottom: Rectangle {
+                height: 250px;
+                background: Theme.bg;
+                Rectangle { y: 0; height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    // Side by side they share the width evenly: both start from nothing.
+                    if root.sig-shown: SignalChart {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        grid: root.sig-grid;
+                        lines: root.sig-lines;
+                        y-labels: root.sig-y;
+                        x-labels: root.sig-x;
+                        legend: root.legend;
+                        a11y: root.sig-a11y;
+                        inert: root.about-open;
+                        resized(w, h) => { root.sig-resized(w, h); }
+                        remove(id) => { root.legend-remove(id); }
+                    }
+                    if root.sig-shown && root.detail.shown: Rectangle {
+                        width: 1px;
+                        background: Theme.line;
+                    }
+                    if root.detail.shown: DetailPanel {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        d: root.detail;
+                        left: root.detail-left;
+                        right: root.detail-right;
+                    }
+                }
+            }
+
+            // ---- the status line ----
+            Rectangle {
+                height: 26px;
+                background: Theme.bg;
+                Rectangle { y: 0; height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 12px;
+                    Text {
+                        text: root.status-left;
+                        font-family: Type.mono;
+                        color: root.status-warn ? Theme.warn-text : Theme.ink-3;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+                    Text {
+                        text: root.status-right;
+                        font-family: Type.mono;
+                        color: Theme.ink-3;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // Toasts, bottom right, newest at the bottom: above the bottom panel when it shows. In sight
+    // behind a dialog (under its scrim), out of the Tab order there.
+    VerticalLayout {
+        x: root.width - self.width - 14px;
+        y: root.height - self.height - (root.bottom ? 290px : 40px);
+        width: 380px;
+        height: self.preferred-height;
+        spacing: 8px;
+        for t in root.toasts: Toast {
+            text: t.text;
+            kind: t.kind;
+            action: t.action;
+            inert: root.about-open;
+            action-clicked => { root.toast-action(t.id); }
+            dismissed => { root.toast-dismissed(t.id); }
+            copy => { root.copy-text(t.text) }
+        }
+    }
+
+    if root.about-open: AboutDialog {
+        width: root.width;
+        height: root.height;
+        line: root.about-line;
+        rows: root.check-rows;
+        checking: root.checking;
+        checked: root.checked;
+        check => { root.check-install(); }
+        open-site => { root.open-site(); }
+        closed => { root.about-open = false; }
+    }
+
+    TipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}

@@ -1,0 +1,183 @@
+// The channel view: one band, its channels along the bottom (the DFS range shaded on 5 GHz),
+// every BSS a shape over the span it occupies, as high as its signal on a -100 to -20 dBm
+// scale. Outlines only; the connected one filled in the accent. Hovering names a BSS, a click
+// selects it. Rust draws the shapes in the plot's own pixels (it reports its size).
+
+import { Theme, Type, Tips } from "@vibeware";
+import { ChanInfo, ChartLabel } from "types.slint";
+
+component Label inherits Text {
+    font-family: Type.mono;
+    font-size: Type.small;
+    color: Theme.ink-3;
+    accessible-role: none;
+}
+
+// A layer of path commands drawn 1:1 in the box's pixels: the viewbox is inset by half the
+// stroke, as the design system's Chamfer does, so half-pixel edges are crisp.
+component Layer inherits Path {
+    in property <float> w;
+    in property <float> h;
+    width: 100%;
+    height: 100%;
+    viewbox-x: 0.5;
+    viewbox-y: 0.5;
+    viewbox-width: root.w - 1;
+    viewbox-height: root.h - 1;
+    stroke-width: 1px;
+    stroke-line-join: miter;
+    accessible-role: none;
+}
+
+export component ChannelView inherits Rectangle {
+    in property <ChanInfo> c;
+    in property <[ChartLabel]> x-labels;
+    in property <[ChartLabel]> y-labels;
+    in property <[ChartLabel]> names;
+    in property <[ChartLabel]> dfs-labels;
+    in property <bool> inert;
+    callback resized(length, length);
+    callback hover(float, float) -> string;
+    callback clicked(float, float);
+
+    // The window's own background (surface) shows through: one fill per region.
+    accessible-role: image;
+    accessible-label: root.c.title;
+    accessible-description: root.c.a11y;
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 8px;
+        padding-bottom: 4px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: 20px;
+            spacing: 10px;
+            Text {
+                text: root.c.title;
+                font-size: Type.small;
+                font-weight: Type.strong;
+                color: Theme.ink;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            Text {
+                text: root.c.sub;
+                font-family: Type.mono;
+                font-size: Type.small;
+                color: Theme.ink-3;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                accessible-role: none;
+            }
+            Text {
+                text: "dBm";
+                font-family: Type.mono;
+                font-size: Type.small;
+                color: Theme.ink-3;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 6px;
+            // The dBm scale.
+            Rectangle {
+                width: 32px;
+                for l in root.y-labels: Label {
+                    x: 0;
+                    y: l.y * 1px - 8px;
+                    width: parent.width;
+                    height: 16px;
+                    text: l.text;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                plot := Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+                    changed width => { root.resized(self.width, self.height); }
+                    changed height => { root.resized(self.width, self.height); }
+                    init => { root.resized(self.width, self.height); }
+                    property <float> w: self.width / 1px;
+                    property <float> h: self.height / 1px;
+                    Layer { w: plot.w; h: plot.h; commands: root.c.dfs; fill: Theme.surface-2; stroke: transparent; stroke-width: 0px; viewbox-x: 0; viewbox-y: 0; viewbox-width: plot.w; viewbox-height: plot.h; }
+                    for l in root.dfs-labels: Label {
+                        x: l.x * 1px;
+                        y: 0;
+                        width: l.w * 1px;
+                        height: 16px;
+                        text: l.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    Layer { w: plot.w; h: plot.h; commands: root.c.grid; fill: Theme.line; stroke: transparent; stroke-width: 0px; viewbox-x: 0; viewbox-y: 0; viewbox-width: plot.w; viewbox-height: plot.h; }
+                    Layer { w: plot.w; h: plot.h; commands: root.c.stale; fill: transparent; stroke: Theme.line-strong; }
+                    Layer { w: plot.w; h: plot.h; commands: root.c.others; fill: transparent; stroke: Theme.ink-3; }
+                    Layer { w: plot.w; h: plot.h; commands: root.c.selected; fill: transparent; stroke: Theme.ink; }
+                    Layer { w: plot.w; h: plot.h; commands: root.c.connected; fill: Theme.accent-soft; stroke: Theme.accent; }
+                    for n in root.names: Text {
+                        x: n.x * 1px;
+                        y: n.y * 1px;
+                        width: n.w * 1px + 4px;
+                        height: 16px;
+                        text: n.text;
+                        font-size: Type.small;
+                        color: n.accent ? Theme.accent : Theme.ink-2;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                    if root.c.empty != "": Label {
+                        width: 100%;
+                        height: 100%;
+                        text: root.c.empty;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    ta := TouchArea {
+                        enabled: !root.inert;
+                        moved => {
+                            let t = root.hover(self.mouse-x / 1px, self.mouse-y / 1px);
+                            if (t == "") {
+                                Tips.shown = false;
+                            } else {
+                                Tips.text = t;
+                                Tips.x = self.absolute-position.x + self.mouse-x + 12px;
+                                Tips.y = self.absolute-position.y + self.mouse-y + 16px;
+                                Tips.shown = true;
+                            }
+                        }
+                        changed has-hover => {
+                            if (!self.has-hover) {
+                                Tips.shown = false;
+                            }
+                        }
+                        clicked => { root.clicked(self.mouse-x / 1px, self.mouse-y / 1px); }
+                    }
+                }
+                // The channel numbers.
+                Rectangle {
+                    height: 16px;
+                    for l in root.x-labels: Label {
+                        x: l.x * 1px - 20px;
+                        y: 0;
+                        width: 40px;
+                        height: 16px;
+                        text: l.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

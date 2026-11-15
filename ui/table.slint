@@ -1,0 +1,350 @@
+// The table: one row per BSS heard, every column sortable, a tick to plot its signal (the box
+// takes the line's colour). One accessibility node per row (VIBEWARE.md): the texts inside are
+// not nodes, and neither is the tick (Space on the selected row plots it).
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Type, Icons, Icon, Chamfer, TipArea } from "@vibeware";
+import { BssRow, Series } from "types.slint";
+
+// Column widths, shared by the head and the rows.
+export global Cols {
+    out property <length> tick: 14px;
+    out property <length> ssid-min: 150px;
+    out property <length> bssid: 124px;
+    out property <length> vendor: 118px;
+    out property <length> signal: 104px;
+    out property <length> band: 30px;
+    out property <length> channel: 40px;
+    out property <length> width: 72px;
+    out property <length> phy: 30px;
+    out property <length> security: 150px;
+    out property <length> seen: 62px;
+    out property <length> spacing: 8px;
+}
+
+// "connected" (the accent), "your SSID" (quiet).
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <bool> accent;
+    height: 16px;
+    width: t.preferred-width + 10px;
+    accessible-role: none;
+    Chamfer {
+        width: 100%;
+        height: 100%;
+        cut: 4px;
+        fill: root.accent ? Theme.accent-soft : transparent;
+        stroke: root.accent ? Theme.accent : Theme.line-strong;
+    }
+    t := Text {
+        text: root.text;
+        font-size: Type.small;
+        color: root.accent ? Theme.accent : Theme.ink-3;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        accessible-role: none;
+    }
+}
+
+// The plot tick: an empty cut square, filled with the line's colour when plotted.
+export component Tick inherits Rectangle {
+    in property <int> series: -1;
+    in property <bool> hot;
+    width: 12px;
+    height: 12px;
+    accessible-role: none;
+    Chamfer {
+        width: 100%;
+        height: 100%;
+        cut: 3px;
+        fill: root.series >= 0 ? Series.color(root.series) : transparent;
+        stroke: root.series >= 0 ? Series.color(root.series) : root.hot ? Theme.ink-3 : Theme.line-strong;
+    }
+}
+
+component Cell inherits Text {
+    font-family: Type.mono;
+    font-size: Type.small;
+    color: Theme.ink-2;
+    vertical-alignment: center;
+    overflow: elide;
+    accessible-role: none;
+}
+
+component BssLine inherits Rectangle {
+    in property <BssRow> r;
+    callback clicked();
+    // A double-click: its second click let go of the row; this takes it again.
+    callback opened();
+    callback plot();
+    height: Theme.row-h;
+    accessible-role: list-item;
+    accessible-label: root.r.ssid;
+    accessible-description: root.r.a11y;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.r.selected;
+    accessible-checkable: true;
+    accessible-checked: root.r.series >= 0;
+    accessible-action-default => { root.clicked(); }
+
+    background: root.r.selected ? Theme.accent-soft : ta.has-hover ? Theme.surface-2 : transparent;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.opened(); }
+    }
+    if root.r.selected: Rectangle {
+        x: 0;
+        width: 2px;
+        background: Theme.accent;
+    }
+    property <color> ink: root.r.fresh ? Theme.ink : Theme.ink-3;
+    property <color> quiet: root.r.fresh ? Theme.ink-2 : Theme.ink-3;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: Cols.spacing;
+        Rectangle {
+            width: Cols.tick;
+            tick := Tick {
+                series: root.r.series;
+                hot: tta.has-hover;
+            }
+            tta := TipArea {
+                tooltip: root.r.series >= 0 ? "Stop plotting (Space)" : "Plot its signal (Space)";
+                clicked => { root.plot(); }
+            }
+        }
+        // The SSID, then its badges; the SSID gives way first (it elides), the badges stay.
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: Cols.ssid-min;
+            clip: true;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                Text {
+                    text: root.r.ssid;
+                    font-size: Type.small;
+                    font-family: root.r.escaped ? Type.mono : Type.ui;
+                    color: root.r.hidden ? Theme.ink-3 : root.ink;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    min-width: 24px;
+                    horizontal-stretch: 1;
+                    accessible-role: none;
+                }
+                if root.r.connected: VerticalLayout {
+                    alignment: center;
+                    Badge { text: "connected"; accent: true; }
+                }
+                if root.r.own: VerticalLayout {
+                    alignment: center;
+                    Badge { text: "your SSID"; }
+                }
+            }
+        }
+        Cell { width: Cols.bssid; text: root.r.bssid; color: root.quiet; }
+        Text {
+            width: Cols.vendor;
+            text: root.r.vendor;
+            font-size: Type.small;
+            color: root.quiet;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        HorizontalLayout {
+            width: Cols.signal;
+            spacing: 8px;
+            Cell {
+                width: 56px;
+                text: root.r.signal;
+                horizontal-alignment: right;
+                color: root.ink;
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 4px;
+                    background: Theme.surface-3;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * root.r.bar;
+                        background: root.r.connected ? Theme.accent : root.r.fresh ? Theme.ink-3 : Theme.line-strong;
+                    }
+                }
+            }
+        }
+        Cell { width: Cols.band; text: root.r.band; horizontal-alignment: right; color: root.quiet; }
+        Cell { width: Cols.channel; text: root.r.channel; horizontal-alignment: right; color: root.ink; }
+        Cell { width: Cols.width; text: root.r.width; horizontal-alignment: right; color: root.quiet; }
+        Cell { width: Cols.phy; text: root.r.phy; color: root.quiet; }
+        Text {
+            width: Cols.security;
+            text: root.r.security;
+            font-size: Type.small;
+            color: root.r.weak ? Theme.warn-text : root.quiet;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        Cell { width: Cols.seen; text: root.r.seen; horizontal-alignment: right; color: root.r.fresh ? Theme.ink-3 : Theme.warn-text; }
+    }
+}
+
+// A column head that sorts: Enter or Space on it, or a click. The active one carries a chevron.
+component SortHead inherits Rectangle {
+    in property <string> text;
+    in property <string> name: root.text;
+    in property <bool> active;
+    in property <bool> desc;
+    in property <bool> right;
+    in property <bool> inert;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: "Sort by " + root.name;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: fs;
+    border-width: fs.has-focus ? 1px : 0;
+    border-color: Theme.focus;
+    fs := FocusScope {
+        focus-on-tab-navigation: !root.inert;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (!root.inert && (e.text == Key.Return || e.text == " ")) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    HorizontalLayout {
+        alignment: root.right ? end : start;
+        spacing: 2px;
+        Text {
+            text: root.text;
+            font-family: Type.mono;
+            font-size: Type.small;
+            color: sta.has-hover || root.active ? Theme.ink-2 : Theme.ink-3;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.active: VerticalLayout {
+            alignment: center;
+            Icon {
+                path: root.desc ? Icons.chevron-down : Icons.chevron-up;
+                tint: Theme.ink-3;
+            }
+        }
+    }
+    sta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component BssTable inherits Rectangle {
+    in property <[BssRow]> rows;
+    // Shown in an empty table ("Looking for Wi-Fi networks…", "No network matches "x".").
+    in property <string> empty-text;
+    in property <int> sort-key;
+    in property <bool> sort-desc;
+    in property <int> scroll-to: -1;
+    // Bumped when `scroll-to` should be brought into view.
+    in property <int> scroll-seq;
+    in property <bool> inert;
+    callback row-clicked(string);
+    callback row-opened(string);
+    callback plot-toggled(string);
+    callback sort(int);
+    callback key(string, bool, bool) -> bool;
+
+    public function focus-list() {
+        fs.focus();
+    }
+
+    // A scroll in a `changed` handler lands before layout: from a 1 ms timer, twice (End left
+    // the last row partly out of sight after one pass; VIBEWARE.md).
+    property <int> passes;
+    changed scroll-seq => {
+        root.passes = 0;
+        later.running = true;
+    }
+    later := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            root.passes += 1;
+            if (root.passes >= 2) {
+                self.running = false;
+            }
+            if (root.scroll-to >= 0) {
+                let top = root.scroll-to * Theme.row-h;
+                if (top < -list.content-y) {
+                    list.content-y = -top;
+                } else if (top + Theme.row-h > -list.content-y + list.visible-height) {
+                    list.content-y = -(top + Theme.row-h - list.visible-height);
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        Rectangle {
+            height: 24px;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: Cols.spacing;
+                Rectangle { width: Cols.tick; }
+                SortHead { horizontal-stretch: 1; min-width: Cols.ssid-min; text: "SSID"; inert: root.inert; active: root.sort-key == 0; desc: root.sort-desc; clicked => { root.sort(0); } }
+                SortHead { width: Cols.bssid; text: "BSSID"; inert: root.inert; active: root.sort-key == 1; desc: root.sort-desc; clicked => { root.sort(1); } }
+                SortHead { width: Cols.vendor; text: "VENDOR"; inert: root.inert; active: root.sort-key == 2; desc: root.sort-desc; clicked => { root.sort(2); } }
+                SortHead { width: Cols.signal; text: "SIGNAL"; inert: root.inert; active: root.sort-key == 3; desc: root.sort-desc; clicked => { root.sort(3); } }
+                SortHead { width: Cols.band; text: "GHZ"; name: "band"; right: true; inert: root.inert; active: root.sort-key == 4; desc: root.sort-desc; clicked => { root.sort(4); } }
+                SortHead { width: Cols.channel; text: "CH"; name: "channel"; right: true; inert: root.inert; active: root.sort-key == 5; desc: root.sort-desc; clicked => { root.sort(5); } }
+                SortHead { width: Cols.width; text: "WIDTH"; right: true; inert: root.inert; active: root.sort-key == 6; desc: root.sort-desc; clicked => { root.sort(6); } }
+                SortHead { width: Cols.phy; text: "PHY"; inert: root.inert; active: root.sort-key == 7; desc: root.sort-desc; clicked => { root.sort(7); } }
+                SortHead { width: Cols.security; text: "SECURITY"; inert: root.inert; active: root.sort-key == 8; desc: root.sort-desc; clicked => { root.sort(8); } }
+                SortHead { width: Cols.seen; text: "SEEN"; name: "last seen"; right: true; inert: root.inert; active: root.sort-key == 9; desc: root.sort-desc; clicked => { root.sort(9); } }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.line;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            fs := FocusScope {
+                accessible-role: AccessibleRole.list;
+                accessible-label: "Networks";
+                focus-on-tab-navigation: !root.inert;
+                key-pressed(e) => {
+                    if (root.key(e.text, e.modifiers.control, e.modifiers.shift)) {
+                        return accept;
+                    }
+                    reject
+                }
+                list := ListView {
+                    for r in root.rows: BssLine {
+                        r: r;
+                        clicked => {
+                            fs.focus();
+                            root.row-clicked(r.id);
+                        }
+                        opened => { root.row-opened(r.id); }
+                        plot => { root.plot-toggled(r.id); }
+                    }
+                }
+            }
+            if root.rows.length == 0 && root.empty-text != "": Text {
+                text: root.empty-text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-size: Type.small;
+                color: Theme.ink-3;
+            }
+        }
+    }
+}
