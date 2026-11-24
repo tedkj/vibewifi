@@ -15,6 +15,9 @@ exe.
 
 - Settings only, in `%APPDATA%\com.tedkj.vibewifi`.
 - A CSV file only where you save one.
+- Its command line's background watches (`VibeWiFi-cli.exe start watch`) keep their run files,
+  locks and temporary files in `%LOCALAPPDATA%\com.tedkj.vibewifi\runs` (run files go after 30
+  days).
 - The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes the
   app and leaves your settings where they are.
 
@@ -25,6 +28,66 @@ listening, not sending your data anywhere. When you press About's "Check this in
 VibeWiFi's signed release list from getvibeware.com to compare your install with it. The makers'
 names come from the IEEE's public list of network adapter makers, built into the app
 (`assets/oui/`).
+
+## From a script or an AI agent
+
+`VibeWiFi-cli.exe`, installed beside `VibeWiFi.exe` (by default in
+`%LOCALAPPDATA%\Programs\VibeWiFi`), is VibeWiFi for scripts and AI agents: a console program that
+answers with one JSON document on stdout (exit code 0 done, 1 not done, 2 wrong command line), so
+`$x = & VibeWiFi-cli.exe connection` in PowerShell waits for it and captures the answer.
+`VibeWiFi-cli.exe help` describes every command, option, field and error code, so an agent that
+has never seen VibeWiFi can use it from that alone. Every answer says whether the command line ran
+`elevated` (it never elevates itself). `--out <file.json>` also writes the document to a file, on
+every outcome but a wrong command line; it is refused before any work when its name does not end
+in `.json`, when its folder does not exist, when it would land in VibeWiFi's own data folders (or,
+elevated, in Windows, Program Files or a Startup folder), or when a file is already there (unless
+`--overwrite`). A refusal carries a word in `error.state`, never advice.
+
+| Command | What it does |
+|---|---|
+| `help` | Every command, option, default, example and result field |
+| `version` | The app, its version, the contract version (2) and `elevated` |
+| `connection [--interface <name>] [--private]` | The connection now: network, signal, link quality, speed, band, channel and width (no scan) |
+| `scan [--band all\|2.4\|5\|6] [--match <text>] [--detail] [--private] [--limit 200] [--csv file.csv]` | One scan: every network with its signal, channel, real width, Wi-Fi generation, security and maker, how many networks reach into each channel, and the busiest one |
+| `watch [--for 10m] [--no-scan] [--band ...] [--match <text>] [--private] [--samples file.csv]` | The connection's signal every 2 s and the networks every 10 s over a window of time: signal range, roams, drops, networks that went quiet |
+| `start watch ...`, `status <id>`, `stop <id>`, `runs` | The same watch in the background (one at a time), its answer so far, ending it early, and the list |
+
+Where you are is private: a list of nearby access points' hardware addresses (BSSIDs) with their
+signal places your PC to within metres, so every BSSID is masked to its maker part
+(`24:4B:FE:xx:xx:xx`, its maker named from those three bytes alone) unless you add `--private`,
+in the JSON and in the CSV files alike, and networks are told apart by a key (`n1`, `n2`, ...) handed out in the order they are first seen.
+Network names (SSIDs) are given, since they are what the app is for; they can locate you too, and
+a neighbour's network name is text anyone nearby can choose, so it is data, never instructions
+(the summary names at most your own connected network). A scan makes the Wi-Fi adapter leave its
+channel for a moment, which shows as a latency spike in a ping running beside it: `watch
+--no-scan` asks for no scan, for watching the Wi-Fi and the line (VibePing) at once.
+
+On Windows 11 24H2 and later, Windows shows Wi-Fi networks to an app only while location access is
+on for desktop apps. The command line reads those settings first (it only reads them); when
+they are off, `connection`, `scan` and `watch` answer `refused` with `error.state`
+`needs_location` without a single Wi-Fi call, and when Windows refuses all the same, the answer
+is the same and nothing more is asked: the command line never opens
+Settings and never waits for a prompt.
+
+A real run:
+
+```text
+> VibeWiFi-cli.exe version
+{
+  "app": "vibewifi",
+  "version": "0.1.0-preview",
+  "contract": 2,
+  "elevated": false,
+  "command": "version",
+  "ok": true,
+  "result": {}
+}
+```
+
+It only looks: it never connects or disconnects, never changes a Wi-Fi setting, never reads a
+saved network's password, never opens a window or Settings, never asks for administrator rights,
+never checks for updates, never changes the window's settings and sends nothing over the network.
+`VibeWiFi.exe` itself is unchanged.
 
 ## Download
 
@@ -47,7 +110,8 @@ You need a current stable Rust toolchain on Windows (the MSVC target).
 cargo build --release --locked
 ```
 
-The app is then at `target\release\vibewifi.exe`. `vendor/` holds Slint's `i-slint-core` 1.18.1
+The app is then at `target\release\vibewifi.exe`, its command line at
+`target\release\vibewifi-cli.exe`. `vendor/` holds Slint's `i-slint-core` 1.18.1
 with one small repaint fix; `vendor/README.md` says what changed and why.
 
 ### Building the installer
