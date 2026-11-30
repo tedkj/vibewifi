@@ -36,7 +36,7 @@
 #![allow(clippy::result_large_err)]
 
 use crate::channel::{self, Band};
-use crate::cli_core::{self as core, Arg, Call, Cmd, Def, Failure, J, Opt, Outcome, Type, Usage};
+use crate::cli_core::{self as core, Arg, Call, Cmd, Def, Failure, J, Opt, Outcome, PROFILE_OFF_PC, Type, Usage};
 use crate::cli_guard::{self as guard, Checked, Places, Protected};
 use crate::cli_runs::{self, RunState};
 use crate::export::CsvFormat;
@@ -407,7 +407,7 @@ impl Services {
 }
 
 /// The app's own folders, as the window has them, named without Windows opening them
-/// (`host::paths_unverified`; judged by `on_this_pc` before anything opens them), or a dev home's
+/// (`host::paths_unverified`; judged by `cli_guard::on_this_pc` before anything opens them), or a dev home's
 /// in a dev-hooks build with VIBEWIFI_DEV_HOME set, as the window's `main` takes it.
 pub fn folders() -> crate::host::Paths {
     #[allow(unused_mut)]
@@ -526,7 +526,7 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
     let services = || {
         let s = services();
         // The hooks write into the runs folder: only one on this PC is handed to them.
-        if on_this_pc(&s.paths.local_data) {
+        if guard::on_this_pc(&s.paths.local_data) {
             let _ = RUNS_DIR.set(s.runs());
         }
         s
@@ -547,11 +547,11 @@ pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
     // The own folders off this PC (a profile kept on a server) are never opened: an output inside
     // one refused by its text, and the background runs refused (`profile_off_pc`); connection,
     // scan and watch keep nothing there and still run.
-    let off = off_pc(svc);
-    if let Some(refused) = off_pc_refusal(args, svc, &cwd, svc.elevated, &off, &dos_target) {
+    let (protected, off) = guard::protected_on_pc(&own(svc), svc.protect_system);
+    let world = world(svc, protected, cwd.clone());
+    if let Some(refused) = core::off_pc_refusal(&APP, args, &world, &off) {
         return refused;
     }
-    let world = core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected: protected(svc), elevated: svc.elevated, cwd: cwd.clone() };
     let prepare = |p: &core::Parsed| {
         // Live checks only: a panic on purpose, to see the hook answer (pe.rs). Never shipped.
         #[cfg(feature = "dev-hooks")]
@@ -712,19 +712,25 @@ impl Places for Services {
 
 /// The folders nothing is written into: VibeWiFi's own that are on this PC, and when elevated the
 /// system's. (`Protected` opens what it holds: an own folder off this PC is never handed to it,
-/// `off_pc`.)
+/// `cli_guard::protected_on_pc`.)
 fn protected(svc: &Services) -> Protected {
-    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
-    own.retain(|p| on_this_pc(p));
-    Protected::new(own, svc.protect_system)
+    guard::protected_on_pc(&own(svc), svc.protect_system).0
 }
 
 /// VibeWiFi's own folders that are not on this PC: never opened, an output inside one refused by
-/// its text (`off_pc_refusal`).
+/// its text (`cli_core::off_pc_refusal`).
 fn off_pc(svc: &Services) -> Vec<PathBuf> {
-    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
-    own.retain(|p| !on_this_pc(p));
-    own
+    guard::split_on_pc(&own(svc)).1
+}
+
+/// VibeWiFi's own folders: settings, local data.
+fn own(svc: &Services) -> [PathBuf; 2] {
+    [svc.paths.config.clone(), svc.paths.local_data.clone()]
+}
+
+/// The world core judges a line in, with `protected` as the folders no output may go into.
+fn world(svc: &Services, protected: Protected, cwd: PathBuf) -> core::World<'_> {
+    core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected, elevated: svc.elevated, cwd }
 }
 
 /// Whether the line uses VibeWiFi's own folders: the runs folder (start, the background copy,
@@ -738,135 +744,13 @@ fn needs_own(l: &Line) -> bool {
 // The exe names the app's folders without Windows checking that they are there
 // (`host::paths_unverified`): that check opens the folder, so AppData redirected to a share (HKCU
 // `User Shell Folders`, no administrator needed) would be contacted with the person's sign-in
-// before any rule here saw its text. The text is judged here instead (`on_this_pc`).
-
-/// The state of a command refused because VibeWiFi's own folders are not on this PC.
-pub const PROFILE_OFF_PC: &str = "profile_off_pc";
-
-/// No server known and none connected: an own folder on a share is never taken as known here.
-struct NoServers;
-
-impl guard::Places for NoServers {
-    fn remembered(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn connected(&self) -> Vec<String> {
-        Vec::new()
-    }
-}
-
-/// Whether one of the app's own folders is on this PC, told from its text and Windows' own tables
-/// (nothing on a server is opened): it passes the path rule with no server known, and the guard's
-/// walk judges every step local (a junction by its target). A drive letter mapped to a share, a
-/// junction onto a share, a symbolic link, an odd name, a placeholder or Windows' own error count
-/// as not on this PC; a folder that is not there yet counts as on it (its text is local).
-pub fn on_this_pc(p: &std::path::Path) -> bool {
-    let Ok(c) = guard::check_path(p, std::path::Path::new(""), &NoServers) else { return false };
-    matches!(guard::walk(&c, guard::WalkRules { junctions: true, ..guard::WalkRules::default() }), Ok(_) | Err(guard::WalkRefusal::Missing { .. }))
-}
+// before any rule here saw its text. The text is judged by the shared helpers instead
+// (`cli_guard::on_this_pc`, `protected_on_pc`, `inside_by_share`; `cli_core::off_pc_refusal`,
+// `PROFILE_OFF_PC`).
 
 /// The refusal of a command that needs VibeWiFi's own folders when they are not on this PC.
 fn profile_off_pc() -> core::Failure {
     core::Failure::refused("VibeWiFi's own folders are on another computer (this user's profile is kept on a server), so they were not opened and nothing was done.", PROFILE_OFF_PC)
-}
-
-/// What Windows' drive table says a drive letter is (`QueryDosDeviceW` on `X:`: this logon
-/// session's table, read locally; nothing is opened or contacted): its first target, as units.
-fn dos_target(letter: u16) -> Option<Vec<u16>> {
-    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
-    let name = [letter, u16::from(b':'), 0];
-    let mut buf = vec![0u16; 1024];
-    // SAFETY: a NUL-ended device name and a buffer of the length given.
-    let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if n == 0 {
-        return None;
-    }
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(n);
-    buf.truncate(end);
-    Some(buf)
-}
-
-/// A path's text for comparing with a folder off this PC, nothing opened: absolute and verbatim
-/// (`cli_guard::verbatim`, text), the verbatim prefix taken off (`\\?\UNC\srv` is `\\srv`), a drive
-/// letter that `table` maps to a share written as that share (the redirector's `\;Z:…\srv\share`,
-/// `\??\UNC\srv\share` for a `subst` onto one) and a `subst` onto a local path followed (at most
-/// four times), then lower case with no trailing separator.
-fn share_key(p: &std::path::Path, table: &dyn Fn(u16) -> Option<Vec<u16>>) -> String {
-    use std::os::windows::ffi::OsStrExt;
-    let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-    let starts = |v: &[u16], pre: &str| v.len() >= pre.len() && String::from_utf16_lossy(&v[..pre.encode_utf16().count()]).eq_ignore_ascii_case(pre);
-    let mut v: Vec<u16> = guard::verbatim(p, std::path::Path::new("")).as_os_str().encode_wide().collect();
-    for _ in 0..4 {
-        if starts(&v, r"\\?\UNC\") {
-            v = [w(r"\\"), v[8..].to_vec()].concat();
-        } else if starts(&v, r"\\?\") {
-            v = v[4..].to_vec();
-        }
-        let letter = v.len() >= 2 && v[1] == u16::from(b':') && v[0] < 128 && (v[0] as u8).is_ascii_alphabetic();
-        let Some(target) = letter.then(|| table(v[0])).flatten() else { break };
-        let rest = v[2..].to_vec();
-        if starts(&target, r"\??\UNC\") {
-            v = [w(r"\\"), target[8..].to_vec(), rest].concat();
-            break;
-        }
-        if starts(&target, r"\??\") {
-            v = [target[4..].to_vec(), rest].concat();
-            continue;
-        }
-        // A redirector's name for the drive: the share follows its `\;X:<id>` part.
-        let t = String::from_utf16_lossy(&target);
-        if let Some(at) = t.rfind(r"\;").and_then(|i| t[i + 2..].find('\\').map(|j| i + 2 + j + 1)) {
-            v = [w(r"\\"), w(&t[at..]), rest].concat();
-        }
-        break;
-    }
-    String::from_utf16_lossy(&v).to_lowercase().trim_end_matches('\\').to_string()
-}
-
-/// `path` is one of `folders` or inside one, by text only (`share_key`, whole parts).
-fn inside_by_share(path: &std::path::Path, folders: &[std::path::PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> bool {
-    let k = share_key(path, table);
-    folders.iter().map(|f| share_key(f, table)).any(|f| !f.is_empty() && (k == f || k.strip_prefix(&f).is_some_and(|r| r.starts_with('\\'))))
-}
-
-/// The output files a line names, as core checks them: `--out`, then the command's own output
-/// options and positionals, each with the endings it takes.
-fn output_texts<'a>(p: &'a core::Parsed) -> Vec<(&'static str, &'static [&'static str], &'a std::ffi::OsStr)> {
-    let mut v: Vec<(&'static str, &'static [&'static str], &'a std::ffi::OsStr)> = Vec::new();
-    let opts = || p.command.options.iter().chain(p.via.map_or(&[][..], |w| w.options));
-    if p.via.is_none() && !p.command.hidden && !opts().any(|o| o.name == "--out")
-        && let Some(t) = p.text("--out")
-    {
-        v.push(("--out", &[".json"], t));
-    }
-    for o in opts() {
-        if let core::Type::File(allowed) = o.ty
-            && let Some(t) = p.text(o.name)
-        {
-            v.push((o.name, allowed, t));
-        }
-    }
-    for (a, t) in p.command.args.iter().zip(&p.args) {
-        if let core::Type::File(allowed) = a.ty {
-            v.push((a.name, allowed, t.as_os_str()));
-        }
-    }
-    v
-}
-
-/// The refusal of an output file inside an own folder that is not on this PC (`off_pc`), by its
-/// text alone (`inside_by_share`: case-blind, whole parts, a mapped drive letter through its share
-/// from the drive table), in core's shape (`own_folder`), before core runs the line: nothing is
-/// opened there and nothing is written, so the window's files can never be replaced through a
-/// share's spelling. None: core judges the line as always.
-fn off_pc_refusal(args: &[std::ffi::OsString], places: &dyn guard::Places, cwd: &std::path::Path, elevated: Option<bool>, off_pc: &[std::path::PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> Option<(String, i32)> {
-    if off_pc.is_empty() {
-        return None;
-    }
-    let p = core::parse(&APP, args).ok()?;
-    let (option, allowed, v) = output_texts(&p).into_iter().find(|(_, _, v)| guard::check_path(std::path::Path::new(v), cwd, places).is_ok_and(|c| inside_by_share(c.as_path(), off_pc, table)))?;
-    let f = core::file_refusal(&APP, option, allowed, std::path::Path::new(v), guard::Refusal::OwnFolder);
-    Some((core::render::<()>(&APP, elevated, Some(p.name()), None, Some(&f)), 1))
 }
 
 /// The path rule on a value as given (text only: nothing is opened). The one way to a `Checked`
