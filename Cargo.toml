@@ -1,6 +1,6 @@
 [package]
 name = "vibewifi"
-version = "0.1.0-preview"
+version = "0.2.0-preview"
 description = "VibeWiFi: Every Wi-Fi network around you, with its channel and signal, and which ones crowd each other."
 authors = ["Ted K. Johansen"]
 license = "AGPL-3.0-only"
