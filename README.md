@@ -75,7 +75,7 @@ A real run:
 > VibeWiFi-cli.exe version
 {
   "app": "vibewifi",
-  "version": "0.2.0-preview",
+  "version": "0.2.1-preview",
   "contract": 2,
   "elevated": false,
   "command": "version",
@@ -99,7 +99,7 @@ Windows SmartScreen may still warn before it runs. Compare the installer's SHA-2
 `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\VibeWiFi_0.2.0-preview_x64-setup.exe
+Get-FileHash .\VibeWiFi_0.2.1-preview_x64-setup.exe
 ```
 
 ## Building from source
