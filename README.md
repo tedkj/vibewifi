@@ -18,14 +18,19 @@ exe.
 - Its command line's background watches (`VibeWiFi-cli.exe start watch`) keep their run files,
   locks and temporary files in `%LOCALAPPDATA%\com.tedkj.vibewifi\runs` (run files go after 30
   days).
-- The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes the
-  app and leaves your settings where they are.
+- The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes them
+  and the app's files in its install folder. It leaves `%APPDATA%\com.tedkj.vibewifi` (settings)
+  and `%LOCALAPPDATA%\com.tedkj.vibewifi` (the command line's run files), so a reinstall finds
+  them. Delete those folders if you want them gone.
 
 ## What it connects to
 
 Nothing. It asks Windows to scan for Wi-Fi networks every 10 seconds while it runs, which is
 listening, not sending your data anywhere. When you press About's "Check this install", it fetches
-VibeWiFi's signed release list from getvibeware.com to compare your install with it. The makers'
+VibeWiFi's signed release list from getvibeware.com to compare your install with it. That check
+does not ask whether the signing certificate was revoked, since that would need the network. It
+compares each file with the signed release list instead. An old copy of that list can hide that a
+newer version exists. It cannot make a changed file pass. The makers'
 names come from the IEEE's public list of network adapter makers, built into the app
 (`assets/oui/`).
 
@@ -51,6 +56,10 @@ elevated, in Windows, Program Files or a Startup folder), or when a file is alre
 | `scan [--band all\|2.4\|5\|6] [--match <text>] [--detail] [--private] [--limit 200] [--csv file.csv]` | One scan: every network with its signal, channel, real width, Wi-Fi generation, security and maker, how many networks reach into each channel, and the busiest one |
 | `watch [--for 10m] [--no-scan] [--band ...] [--match <text>] [--private] [--samples file.csv]` | The connection's signal every 2 s and the networks every 10 s over a window of time: signal range, roams, drops, networks that went quiet |
 | `start watch ...`, `status <id>`, `stop <id>`, `runs` | The same watch in the background (one at a time), its answer so far, ending it early, and the list |
+
+A background run (`start`) leaves the terminal's job when the job allows it, so it keeps running
+after the terminal closes. `stop <id>` ends it. With `--out <file> --overwrite`, the old file is
+gone once the run starts.
 
 Where you are is private: a list of nearby access points' hardware addresses (BSSIDs) with their
 signal places your PC to within metres, so every BSSID is masked to its maker part
@@ -93,18 +102,22 @@ never checks for updates, never changes the window's settings and sends nothing 
 
 Get the installer from [Releases](https://github.com/tedkj/vibewifi/releases) or from
 [getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
-The installer, VibeWiFi.exe and its uninstaller are code signed by "Open Source Developer Ted
-Kenneth Johansen" (right-click the file, Properties, Digital Signatures). The certificate is new, so
-Windows SmartScreen may still warn before it runs. Compare the installer's SHA-256 with the one in
-`SHA256SUMS.txt` on the release page:
+The installer, VibeWiFi.exe, VibeWiFi-cli.exe and the uninstaller are code signed by "Open Source
+Developer Ted Kenneth Johansen" (right-click the file, Properties, Digital Signatures). The
+certificate is new, so Windows SmartScreen may still warn before it runs. Compare the installer's
+SHA-256 with the one in `SHA256SUMS.txt` on the release page:
 
 ```powershell
 Get-FileHash .\VibeWiFi_0.2.2-preview_x64-setup.exe
 ```
 
+Builds are not reproducible yet. The hash and the signature show that your download is the
+published file. They do not show that it was built from this source.
+
 ## Building from source
 
-You need a current stable Rust toolchain on Windows (the MSVC target).
+You need Rust 1.99.1 on Windows (the MSVC target). `rust-toolchain.toml` pins that version, so
+rustup fetches it for you.
 
 ```sh
 cargo build --release --locked
@@ -113,6 +126,13 @@ cargo build --release --locked
 The app is then at `target\release\vibewifi.exe`, its command line at
 `target\release\vibewifi-cli.exe`. Slint is used as published
 (`vendor/README.md` says why the patched copy it once carried is gone).
+
+The test suites are kept out of this repository. Comments in the code that name a file under
+`tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of SPEC or DECISIONS
+point to the author's own notes, which are not published. `cli_guard.rs`, `cli_core.rs` and
+`cli_runs.rs` are the same files in every VibeWare app, byte for byte. Not every app uses every
+part of them. `cargo audit` reports 0 vulnerabilities, and a handful of "unmaintained" notices for
+crates the UI toolkit (Slint) pulls in.
 
 ### Building the installer
 
