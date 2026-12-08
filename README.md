@@ -84,7 +84,7 @@ A real run:
 > VibeWiFi-cli.exe version
 {
   "app": "vibewifi",
-  "version": "0.2.2-preview",
+  "version": "0.2.3",
   "contract": 2,
   "elevated": false,
   "command": "version",
@@ -108,7 +108,7 @@ certificate is new, so Windows SmartScreen may still warn before it runs. Compar
 SHA-256 with the one in `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\VibeWiFi_0.2.2-preview_x64-setup.exe
+Get-FileHash .\VibeWiFi_0.2.3_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
