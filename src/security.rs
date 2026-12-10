@@ -191,7 +191,7 @@ pub fn security(ies: &Ies, privacy: bool) -> Security {
     if let Some(r) = &ies.rsn {
         let req = r.pmf_required();
         // An element cut before its AKMs says nothing about them: "malformed", in the warning
-        // colour, not "without AKM" (WIFI-6).
+        // colour, not "without AKM".
         let cut_before_akm = r.akms.is_empty() && r.malformed.is_some();
         out.label = if cut_before_akm {
             "RSN (malformed)".into()

@@ -49,7 +49,7 @@ impl Band {
 }
 
 /// Band and channel of a centre frequency in kHz: 2.4 GHz ch = (f - 2407) / 5 up to 13 (2472
-/// MHz), 2484 MHz = 14 (2477 and 2482 MHz are no channel, R-WIFI-1); 5 GHz ch = (f - 5000) / 5
+/// MHz), 2484 MHz = 14 (2477 and 2482 MHz are no channel); 5 GHz ch = (f - 5000) / 5
 /// (and the 4.9 GHz channels of Japan, (f - 4000) / 5); 6 GHz (5925-7125 MHz) ch = (f - 5950)
 /// / 5, 5935 MHz = 2. A frequency between channels has no channel (0).
 pub fn channel(khz: u32) -> (Band, u32) {

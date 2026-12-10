@@ -18,12 +18,12 @@
 //! Where it is: an access point's hardware address (BSSID) with its signal is how the location
 //! services of Google, Apple and WiGLE place a device to within metres, which is why Windows
 //! gates this list behind location access. So every BSSID is masked to its maker part unless
-//! `--private` (F10), the result says `withheld`, and a network is told apart by a key handed out
-//! in order of first sight (`n1`, `n2`: never a function of the address, F11); the CSV files
-//! follow the same mask (F12). Location access off is `refused` with `error.state`
+//! `--private`, the result says `withheld`, and a network is told apart by a key handed out
+//! in order of first sight (`n1`, `n2`: never a function of the address); the CSV files
+//! follow the same mask. Location access off is `refused` with `error.state`
 //! `needs_location` (`wlan::Error::Consent`, Windows' ERROR_ACCESS_DENIED, read where the window
 //! reads it), and the command asks Windows nothing more after that answer: no retry, so nothing
-//! here could make Windows ask the person twice (F8).
+//! here could make Windows ask the person twice.
 //!
 //! The family's shared plumbing does the rest (`cli_core`: the command table below is what the
 //! parser takes and what `help` says, the envelope, `--out`, `--csv` and `--samples` checked
@@ -697,7 +697,7 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
 //
 // Output files (`--out`, `--csv`, `--samples`, `start --out`) are core's: checked before the
 // command runs, written with the guard's writers. VibeWiFi judges only the run files it reads
-// (`status <file>`, a recorded place: `check`, the path rule's text test, F13) and the run file's
+// (`status <file>`, a recorded place: `check`, the path rule's text test) and the run file's
 // place as a background copy takes it (`run_file_place`). It remembers no places, so a share path
 // passes only on a server with a drive letter mapped to it.
 
@@ -857,7 +857,7 @@ fn consent_value(hklm: bool, sub: &str) -> Option<String> {
     String::from_utf16(&buf[..n]).ok()
 }
 
-/// The location gate, before any WLAN call (F8): Windows' location consent as the registry holds
+/// The location gate, before any WLAN call: Windows' location consent as the registry holds
 /// it, read only. Off for the PC (HKLM), for this user, for desktop apps (`NonPackaged`, HKLM or
 /// HKCU), or for this exe itself (its own `NonPackaged` entry, its path with `#` for `\\`) is
 /// `refused` + `needs_location` with no WLAN call at all. Allowed, missing or unreadable goes on:
@@ -926,7 +926,7 @@ fn read_conn(w: &dyn Wlan, g: Guid) -> Result<Option<Option<Conn>>, Failure> {
 
 // ---------- what a network looks like in a document ----------
 
-/// A BSSID masked to its maker part (F10): the first three bytes, the rest `xx`.
+/// A BSSID masked to its maker part: the first three bytes, the rest `xx`.
 fn masked(m: &Mac) -> String {
     format!("{:02X}:{:02X}:{:02X}:xx:xx:xx", m[0], m[1], m[2])
 }
@@ -936,7 +936,7 @@ fn shown_bssid(m: &Mac, private: bool) -> String {
     if private { text::mac_text(m) } else { masked(m) }
 }
 
-/// Keys for networks (F11): `n1`, `n2`, ... in the order each is first seen, never made from the
+/// Keys for networks: `n1`, `n2`, ... in the order each is first seen, never made from the
 /// address; at most `KEYS_MAX` (a network past them has none).
 #[derive(Default)]
 struct Keys {
@@ -1002,7 +1002,7 @@ fn list_order(list: &[RawBss]) -> HashMap<Mac, usize> {
 /// Strongest first (the window's default order), but equal signals by what is shown (frequency,
 /// then the SSID's bytes) and then by where each was first seen (`seen`), never by the address:
 /// the window's sort breaks ties by BSSID, and that order would tell the hidden bytes of masked
-/// addresses apart (F11).
+/// addresses apart.
 fn by_signal(rows: &mut [&Bss], seen: &HashMap<Mac, usize>) {
     let at = |b: &Bss| seen.get(&b.raw.bssid).copied().unwrap_or(usize::MAX);
     rows.sort_by(|a, b| b.raw.rssi.cmp(&a.raw.rssi).then_with(|| a.raw.freq_khz.cmp(&b.raw.freq_khz)).then_with(|| a.raw.ssid.cmp(&b.raw.ssid)).then_with(|| at(a).cmp(&at(b))));
@@ -1285,8 +1285,8 @@ fn connection(look: &Look, svc: &Services) -> Result<J, Failure> {
 
 /// The window's CSV of every BSS heard (`export::csv`, its columns and quoting, the window's
 /// default order), with the CSV format a script reads anywhere (comma and dot: the window uses the
-/// locale's, which a script cannot know) and every BSSID masked as in the JSON unless `--private`
-/// (F12): each address the file names, the rows' and the OWE pairs', is replaced by its masked
+/// locale's, which a script cannot know) and every BSSID masked as in the JSON unless `--private`:
+/// each address the file names, the rows' and the OWE pairs', is replaced by its masked
 /// text, the vendor named from the shown bytes alone, and equal signals ordered by first sight.
 fn csv_text(air: &Air, conn: Option<Mac>, private: bool, seen: &HashMap<Mac, usize>, svc: &Services) -> String {
     let mut rows: Vec<&Bss> = air.all().iter().collect();
@@ -2517,7 +2517,7 @@ fn not_run_file(p: &Path) -> Failure {
 }
 
 /// A run whose copy is gone (killed, or ended by a crash the panic hook could not mark), settled
-/// (F22, `cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
+/// (`cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
 /// own typed fields with state failed and error io `ended_unfinished`. None when it could not be.
 fn settle_dead(cfg: &cli_runs::Config, host: &RunHost, id: &str) -> Option<cli_runs::Settle> {
     let rewrite = |rf: &cli_runs::RunFile| -> cli_runs::Settled {
