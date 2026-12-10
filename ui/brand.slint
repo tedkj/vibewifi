@@ -113,7 +113,7 @@ component Link {
 }
 
 export component AboutDialog {
-    // "version 0.1.0 · 64-bit · installed for you" (the controller's words).
+    // "version 0.1.0 · 64-bit · installed for you" or "· portable" (the controller's words).
     in property <string> line;
     // Signature, Files, Version.
     in property <[CheckRow]> rows;
@@ -188,7 +188,7 @@ export component AboutDialog {
                         Rectangle { height: 1px; background: Theme.line; }
                         Fact { label: "Network"; value: "Nothing sent, except Windows' Wi-Fi scan every 10 s and Check this install when you press it"; }
                         Rectangle { height: 1px; background: Theme.line; }
-                        Fact { label: "Keeps"; value: "Settings only, in %APPDATA%\\com.tedkj.vibewifi"; }
+                        Fact { label: "Keeps"; value: "Settings only, in %APPDATA%\\com.tedkj.vibewifi, or beside the exe when portable"; }
                         Rectangle { height: 1px; background: Theme.line; }
                     }
                     Rectangle {

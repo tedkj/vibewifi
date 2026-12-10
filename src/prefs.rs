@@ -34,6 +34,8 @@ pub struct Store<T> {
     aside: Arc<AtomicBool>,
     /// A garbled file was kept aside and replaced that nobody has told the user about yet.
     garbled_new: Arc<AtomicBool>,
+    /// Never written (portable on a write-protected stick): changes live in memory only.
+    memory_only: bool,
     /// Stopped (`stop`): nothing more is written but a write already inside `write_atomic`; set
     /// at exit when the window stops waiting for its writer.
     stopped: Arc<AtomicBool>,
@@ -52,6 +54,7 @@ impl<T> Clone for Store<T> {
             noted: self.noted.clone(),
             aside: self.aside.clone(),
             garbled_new: self.garbled_new.clone(),
+            memory_only: self.memory_only,
             stopped: self.stopped.clone(),
             written: self.written.clone(),
         }
@@ -123,9 +126,20 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             noted: Default::default(),
             aside: Default::default(),
             garbled_new: Default::default(),
+            memory_only: false,
             stopped: Default::default(),
             written: Default::default(),
         }
+    }
+
+    /// A store that reads `path` but never writes anything (portable mode on a write-protected
+    /// stick): the window's changes live in memory and are lost at exit.
+    pub fn memory_only(path: PathBuf) -> Store<T> {
+        Store { memory_only: true, ..Store::new(path) }
+    }
+
+    pub fn is_memory_only(&self) -> bool {
+        self.memory_only
     }
 
     pub fn path(&self) -> &Path {
@@ -228,6 +242,14 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         }
         let n = lock(&self.changes).len();
         if n == 0 {
+            return;
+        }
+        if self.memory_only {
+            let todo: Vec<Change<T>> = lock(&self.changes).drain(..n).collect();
+            let mut own = lock(&self.own);
+            for f in &todo {
+                f(&mut own);
+            }
             return;
         }
         let base = match std::fs::read(&self.path) {

@@ -319,6 +319,10 @@ pub struct Services {
     /// The app's folders (`folders`): run files go to `local_data\runs`; nothing is written into
     /// either but the run machinery's own files.
     pub paths: crate::host::Paths,
+    /// A portable copy's exe folder: its `VibeWiFi-data` is made right before the first write.
+    pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
     pub spawn: Spawn,
     /// Whether the process of this id, started then (ms since 1970, when known), still runs.
     pub alive: Box<dyn Fn(u32, Option<i64>) -> bool>,
@@ -345,14 +349,16 @@ pub struct Services {
 
 impl Services {
     /// The real services: Windows' WLAN API, the clocks, these folders.
-    pub fn system(paths: crate::host::Paths) -> Services {
+    pub fn system(home: Home) -> Services {
         let elevated = guard::elevation();
         Services {
             wlan: Arc::new(wlan::SystemWlan::new()),
             pause: Box::new(|ms| std::thread::sleep(std::time::Duration::from_millis(ms))),
             now_ms: Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)),
             offset: core::local_offset_min,
-            paths,
+            paths: home.paths,
+            portable: home.portable,
+            also: home.also,
             spawn: Box::new(cli_runs::spawn_detached),
             alive: Box::new(cli_runs::process_alive),
             probe: Box::new(guard::probe),
@@ -395,6 +401,20 @@ impl Services {
         self.paths.local_data.join("runs")
     }
 
+    /// Right before the first write into a portable copy's folders: `VibeWiFi-data` made, the one
+    /// folder above the data folder that the shared library does not make. A failure to make it
+    /// is left to the write that follows, which refuses in its own words (a write-protected
+    /// stick). A link at that name is refused here: the library would go through it.
+    fn make_data_root(&self) -> Result<(), Failure> {
+        if let Some(dir) = &self.portable {
+            let _ = crate::portable::make_data_root(dir);
+            if crate::portable::data_root_is_link(dir) {
+                return Err(core::Failure::refused("VibeWiFi-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link"));
+            }
+        }
+        Ok(())
+    }
+
     /// The shared run machinery's view of this app: no states of its own, nothing to resume, one
     /// live run (two watches would scan twice as often).
     fn runs_config(&self) -> cli_runs::Config {
@@ -406,18 +426,37 @@ impl Services {
     }
 }
 
-/// The app's own folders, as the window has them, named without Windows opening them
-/// (`host::paths_unverified`; judged by `cli_guard::on_this_pc` before anything opens them), or a dev home's
-/// in a dev-hooks build with VIBEWIFI_DEV_HOME set, as the window's `main` takes it.
-pub fn folders() -> crate::host::Paths {
+/// Where the window keeps its settings and the command line its runs.
+#[derive(Clone, Debug)]
+pub struct Home {
+    /// The app's folders (`host::paths_unverified`, a portable copy's beside its exe, or a dev home's).
+    pub paths: crate::host::Paths,
+    /// A portable copy's exe folder.
+    pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
+}
+
+/// The app's own folders, as the window takes them: the profile's (named without Windows opening
+/// them, `host::paths_unverified`, and judged by `cli_guard::on_this_pc` before anything opens them), or a portable
+/// copy's beside the exe (a `portable` file there, or a removable disk: `portable::portable_dir`,
+/// which writes nothing, unlike the window's probe), or a dev home's in a dev-hooks build with
+/// VIBEWIFI_DEV_HOME set, as the window's `main` takes it.
+pub fn folders() -> Home {
+    let exe = crate::portable::final_path(&std::env::current_exe().unwrap_or_default());
+    let installed = crate::host::paths_unverified();
+    let beside = exe.parent().map(crate::portable::paths);
     #[allow(unused_mut)]
-    let mut p = crate::host::paths_unverified();
+    let mut home = match crate::portable::portable_dir(&exe) {
+        Some(d) => Home { paths: crate::portable::paths(&d), portable: Some(d), also: vec![installed.config, installed.local_data] },
+        None => Home { paths: installed, portable: None, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default() },
+    };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
-    if let Some(home) = std::env::var_os("VIBEWIFI_DEV_HOME").map(PathBuf::from) {
-        p = crate::host::Paths { config: home.join("config"), local_data: home.join("local") };
+    if let Some(h) = std::env::var_os("VIBEWIFI_DEV_HOME").map(PathBuf::from) {
+        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable: None, also: Vec::new() };
     }
-    p
+    home
 }
 
 /// What the shared run machinery needs from VibeWiFi: its error type, its path rule and reader,
@@ -717,15 +756,19 @@ fn protected(svc: &Services) -> Protected {
     guard::protected_on_pc(&own(svc), svc.protect_system).0
 }
 
-/// VibeWiFi's own folders that are not on this PC: never opened, an output inside one refused by
-/// its text (`cli_core::off_pc_refusal`).
+/// The folders this copy uses that are not on this PC: never opened (an output inside any own
+/// folder off this PC, the other place's too, is refused by its text: `cli_core::off_pc_refusal`).
+/// A portable copy is not stopped by a profile kept on a server, since it does not use it.
 fn off_pc(svc: &Services) -> Vec<PathBuf> {
-    guard::split_on_pc(&own(svc)).1
+    guard::split_on_pc(&[svc.paths.config.clone(), svc.paths.local_data.clone()]).1
 }
 
-/// VibeWiFi's own folders: settings, local data.
-fn own(svc: &Services) -> [PathBuf; 2] {
-    [svc.paths.config.clone(), svc.paths.local_data.clone()]
+/// VibeWiFi's own folders: settings, local data, and the other place the window's folders could
+/// be (installed or portable).
+fn own(svc: &Services) -> Vec<PathBuf> {
+    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
+    own.extend(svc.also.iter().cloned());
+    own
 }
 
 /// The world core judges a line in, with `protected` as the folders no output may go into.
@@ -2211,6 +2254,7 @@ fn waiting_report(a: &WatchArgs, run: RunMeta) -> Report {
 /// `_detached <id> <file>` and the watch's own line as the table writes it
 /// (`cli_core::command_line`: its samples file by full path, the copy starts elsewhere).
 fn start_watch(a: &WatchArgs, copy: Vec<OsString>, call: &Call, svc: &Services) -> Result<J, Failure> {
+    svc.make_data_root()?;
     let cfg = svc.runs_config();
     let host = RunHost { svc };
     let now = svc.now();

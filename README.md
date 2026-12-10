@@ -13,7 +13,12 @@ exe.
 
 ## What it keeps on your PC
 
-- Settings only, in `%APPDATA%\com.tedkj.vibewifi`.
+- Settings only, in `%APPDATA%\com.tedkj.vibewifi`. Run from a USB stick (or with a file named
+  `portable` next to the exe) it keeps them in `VibeWiFi-data` beside the exe instead, and the
+  command line's background watches keep their run files there too. VibeWiFi itself then writes
+  nothing to the PC's profile or registry, but Windows still records that a program ran (Prefetch,
+  recent-programs lists) and keeps a note of each program that used location access, by its path,
+  in its privacy settings.
 - A CSV file only where you save one.
 - Its command line's background watches (`VibeWiFi-cli.exe start watch`) keep their run files,
   locks and temporary files in `%LOCALAPPDATA%\com.tedkj.vibewifi\runs` (run files go after 30
@@ -21,7 +26,8 @@ exe.
 - The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes them
   and the app's files in its install folder. It leaves `%APPDATA%\com.tedkj.vibewifi` (settings)
   and `%LOCALAPPDATA%\com.tedkj.vibewifi` (the command line's run files), so a reinstall finds
-  them. Delete those folders if you want them gone.
+  them. A `VibeWiFi-data` folder beside the exe stays too, and the uninstaller says where it is.
+  Delete those folders if you want them gone.
 
 ## What it connects to
 
@@ -109,6 +115,11 @@ SHA-256 with the one in `SHA256SUMS.txt` on the release page:
 ```powershell
 Get-FileHash .\VibeWiFi_0.2.4_x64-setup.exe
 ```
+
+There is a portable copy too, `VibeWiFi_<version>_x64-portable.zip`, on the same release page: the
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+and start `VibeWiFi.exe`; it keeps what it saves in `VibeWiFi-data` next to the exe. Its SHA-256 is in
+`SHA256SUMS.txt` as well.
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
 published file. They do not show that it was built from this source.

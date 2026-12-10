@@ -53,6 +53,9 @@ export component AppWindow inherits Window {
     in property <bool> show-view;
     in property <int> view;
     in property <bool> can-export;
+    // Portable: the chip, and its tip (the data folder and what Windows still records).
+    in property <bool> portable;
+    in property <string> portable-tip;
 
     // ---- the work area ----
     in property <SummaryInfo> summary;
@@ -159,6 +162,8 @@ export component AppWindow inherits Window {
                 show-view: root.show-view;
                 view: root.view;
                 can-export: root.can-export;
+                portable: root.portable;
+                portable-tip: root.portable-tip;
                 inert: root.about-open;
                 interface-picked(i) => { root.interface-picked(i); }
                 band-picked(i) => { root.band-picked(i); }

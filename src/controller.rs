@@ -10,6 +10,7 @@ use crate::check::{Dot, Fetched, Local, Release, Rows};
 use crate::channel::Band;
 use crate::export::{self, CsvFormat};
 use crate::host::SettingsPage;
+use crate::portable::Mode;
 use crate::prefs::{Change, Store, write_atomic};
 use crate::scan::{Air, Bss};
 use crate::text::{self, Mac};
@@ -39,6 +40,9 @@ pub const SPLIT_HEIGHT: f32 = 900.0;
 /// What the controller needs from the outside world; the tests hand it fakes.
 pub struct Services {
     pub wlan: Arc<dyn Wlan>,
+    /// Installed, or portable (settings beside the exe, or in memory on a stick that cannot be
+    /// written).
+    pub mode: Mode,
     /// Tests: no threads (workers run inline).
     pub manual: bool,
     /// Tests (manual only): while set, workers' jobs wait for `App::release`.
@@ -76,14 +80,16 @@ pub type SaveAs = Box<dyn Fn(&str) -> Option<PathBuf>>;
 type Work = Box<dyn FnOnce() -> Msg + Send>;
 
 impl Services {
-    /// The real services. `fetch` is the release-list fetcher: `main` hands in the exe's
-    /// `net::fetch_release_list`, and is the only place that names it.
-    pub fn system(fetch: Fetcher<str, Fetched>) -> Services {
+    /// The real services, in this mode (`portable::detect`, decided in `main`). `fetch` is the
+    /// release-list fetcher: `main` hands in the exe's `net::fetch_release_list`, and is the only
+    /// place that names it.
+    pub fn system(mode: Mode, fetch: Fetcher<str, Fetched>) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
         // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
         Services {
             wlan: Arc::new(wlan::SystemWlan::new()),
+            mode,
             manual: false,
             hold: Rc::default(),
             copy: Box::new(|t| crate::host::copy_text(t).is_ok()),
@@ -111,6 +117,10 @@ impl Services {
 
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
+
+/// What Windows records of any program it runs, and of one that uses location: said where
+/// portable mode is (the chip's tip).
+const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry, but Windows still records that a program ran (Prefetch, recent-programs lists) and that it used location access (Privacy settings).";
 
 /// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
@@ -388,9 +398,18 @@ impl App {
         ui.set_toasts(ModelRc::from(app.toasts.clone()));
         ui.set_check_rows(ModelRc::from(app.check_rows.clone()));
         app.show_rows(&Rows::idle());
-        // About's version line. VibeWiFi has no portable mode: it is always installed.
+        // About's version line.
         let bits = if cfg!(target_pointer_width = "64") { "64-bit" } else { "32-bit" };
-        ui.set_about_line(s(format!("version {} · {bits} · installed for you", crate::VERSION)));
+        let how = if app.svc.mode.portable() { "portable" } else { "installed for you" };
+        ui.set_about_line(s(format!("version {} · {bits} · {how}", crate::VERSION)));
+        // The Portable chip and its tip: where the settings are, and what Windows still records.
+        ui.set_portable(app.svc.mode.portable());
+        let data = app.svc.mode.dir().map(|d| d.join(crate::portable::DATA).to_string_lossy().into_owned()).unwrap_or_default();
+        ui.set_portable_tip(s(match &app.svc.mode {
+            Mode::Portable { .. } => format!("Settings are kept in {data}. {PORTABLE_TRACE}"),
+            Mode::ReadOnly { .. } => format!("{data} cannot be written: settings are kept until VibeWiFi closes. {PORTABLE_TRACE}"),
+            Mode::Installed => String::new(),
+        }));
         ui.set_chan_x(ModelRc::from(app.chan_x.clone()));
         ui.set_chan_y(ModelRc::from(app.chan_y.clone()));
         ui.set_chan_names(ModelRc::from(app.chan_names.clone()));
@@ -404,6 +423,9 @@ impl App {
         app.wire(ui);
         if app.store.broken() {
             app.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error, None);
+        }
+        if matches!(app.svc.mode, Mode::ReadOnly { .. }) {
+            app.toast("Portable, read-only: settings will not be kept.", ToastKind::Info, None);
         }
         let w = Rc::downgrade(&app);
         app.scan_timer.start(TimerMode::Repeated, Duration::from_millis(SCAN_MS), move || {
@@ -1063,8 +1085,9 @@ impl App {
         self.st.borrow_mut().check_rx = Some(rx);
         ui.set_checking(true);
         let (inspect, fetch, release) = (self.svc.inspect.clone(), self.svc.fetch.clone(), self.svc.release.clone());
-        // VibeWiFi has no portable mode: it is always installed, so the uninstaller is checked too.
-        let installed = true;
+        // Installed: the uninstaller and the command line are checked too. A portable copy has
+        // no uninstaller: its exe alone.
+        let installed = !self.svc.mode.portable();
         std::thread::spawn(move || {
             let local = inspect(&installed);
             // The exe updated or replaced under this one while it ran: nothing to compare.
@@ -1318,6 +1341,7 @@ impl App {
         ui.set_summary(self.summary(&st, &shown, now));
         ui.set_blocked(panel(st.blocked));
         let (status, warn) = self.status(&st, shown.len());
+        let status = if self.svc.mode.portable() && !status.is_empty() { format!("Portable · {status}") } else { status };
         ui.set_status_left(s(status));
         ui.set_status_warn(warn);
         ui.set_status_right(s(""));

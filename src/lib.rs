@@ -21,6 +21,7 @@ pub mod host;
 pub mod ie;
 pub mod launch;
 pub mod oui;
+pub mod portable;
 pub mod prefs;
 pub mod scan;
 pub mod security;

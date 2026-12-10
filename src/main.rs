@@ -22,8 +22,9 @@ fn hwnd_of(w: &slint::winit_030::winit::window::Window) -> Option<isize> {
 
 fn main() -> Result<(), slint::PlatformError> {
     // DLL hardening, first of all: every DLL loaded from here on comes from
-    // System32, never from the exe's own folder (the per-user install folder, which the user's own
-    // programs can write). The static imports (wlanapi.dll among them) are covered by the link
+    // System32, never from the exe's own folder (a USB stick's, which anyone holding it can
+    // write, or the per-user install folder, which the user's own programs can write). The
+    // static imports (wlanapi.dll among them) are covered by the link
     // flag /DEPENDENTLOADFLAG:0x800 (build.rs).
     // SAFETY: a process-wide setting with a valid flag; nothing has been loaded by name yet.
     unsafe {
@@ -47,19 +48,29 @@ fn main() -> Result<(), slint::PlatformError> {
         vibewifi::launch::Start::Dropped(note) => Some(note),
         vibewifi::launch::Start::Refused => std::process::exit(2),
     };
+    // Portable (a `portable` file beside the exe, or a removable disk) is decided before any
+    // prefs are read, from the exe's final path.
+    let exe = vibewifi::portable::final_path(&std::env::current_exe().unwrap_or_default());
     #[allow(unused_mut)]
-    let mut paths = vibewifi::host::paths();
+    let mut mode = vibewifi::portable::detect(&exe);
+    #[allow(unused_mut)]
+    let mut paths = match &mode {
+        vibewifi::portable::Mode::Installed => vibewifi::host::paths(),
+        vibewifi::portable::Mode::Portable { dir } | vibewifi::portable::Mode::ReadOnly { dir } => vibewifi::portable::paths(dir),
+    };
     // Live checks and measurements only: the app's folders in a place of the developer's choosing,
-    // so nothing touches the real profile. Never in a shipped build.
+    // so nothing touches the real profile. It wins over portable. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
     if let Some(home) = std::env::var_os("VIBEWIFI_DEV_HOME").map(std::path::PathBuf::from) {
         paths = vibewifi::host::Paths { config: home.join("config"), local_data: home.join("local") };
+        mode = vibewifi::portable::Mode::Installed;
     }
     // The probe hands back the value it was asked about, and `main` goes on with that one only: the
     // old binding is gone (`dev_probe`).
     #[cfg(feature = "dev-hooks")]
     let paths = dev_probe(paths);
-    let prefs = vibewifi::prefs::Store::new(paths.config.join("prefs.json"));
+    // A portable copy whose folder cannot be written reads its saved settings and writes nothing.
+    let prefs = if matches!(mode, vibewifi::portable::Mode::ReadOnly { .. }) { vibewifi::prefs::Store::memory_only(paths.config.join("prefs.json")) } else { vibewifi::prefs::Store::new(paths.config.join("prefs.json")) };
     let ui = vibewifi::window(prefs.clone())?;
     // The one place that names the real release-list fetcher (tests/pe.rs checks it): every test
     // hands the controller a fake, so no test goes online. This exe's unit-test build has no
@@ -68,7 +79,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let fetch = std::sync::Arc::new(net::fetch_release_list);
     #[cfg(test)]
     let fetch = std::sync::Arc::new(|_: &str| vibewifi::check::Fetched::Failed("a test build has no fetcher".into()));
-    let app = vibewifi::controller::App::attach(&ui, prefs, vibewifi::controller::Services::system(fetch));
+    let app = vibewifi::controller::App::attach(&ui, prefs, vibewifi::controller::Services::system(mode, fetch));
     if let Some(note) = dropped {
         app.toast(&note, vibewifi::ToastKind::Info, None);
     }
