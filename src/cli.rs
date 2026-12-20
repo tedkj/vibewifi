@@ -335,6 +335,9 @@ pub struct Services {
     /// subkey under `...\CapabilityAccessManager\ConsentStore\location`, "" for that key) to its
     /// `Value` ("Allow", "Deny"), None when it is not there or cannot be read (`consent_value`).
     pub consent: ConsentReader,
+    /// Windows' build number (`windows_build`), None when it cannot be read: Windows asks for
+    /// location access before it shows Wi-Fi only from 24H2 (build 26100) on.
+    pub build: Option<u32>,
     /// This exe's own path: its entry under `NonPackaged` is named by it.
     pub exe: Option<PathBuf>,
     /// Whether the companion's token is elevated (`cli_guard::elevation`), for the document.
@@ -364,6 +367,7 @@ impl Services {
             probe: Box::new(guard::probe),
             connected: Box::new(guard::session_servers),
             consent: Box::new(consent_value),
+            build: windows_build(),
             exe: std::env::current_exe().ok(),
             elevated,
             protect_system: elevated != Some(false),
@@ -885,9 +889,21 @@ const CONSENT_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Capabil
 /// A `Value` of the location consent store (`Services::consent`): the registry read only
 /// (RegGetValueW, a string of at most 63 characters), None for anything else.
 fn consent_value(hklm: bool, sub: &str) -> Option<String> {
+    reg_text(hklm, &if sub.is_empty() { CONSENT_KEY.to_string() } else { format!("{CONSENT_KEY}\\{sub}") }, "Value")
+}
+
+/// Windows' build number as the registry holds it (`CurrentBuildNumber`, which no compatibility
+/// setting changes), read only; None when it cannot be read.
+fn windows_build() -> Option<u32> {
+    reg_text(true, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuildNumber")?.trim().parse().ok()
+}
+
+/// A string value under HKLM or HKCU, read only (RegGetValueW, at most 63 characters), None for
+/// anything else.
+fn reg_text(hklm: bool, key: &str, value: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
-    let key: Vec<u16> = if sub.is_empty() { CONSENT_KEY.to_string() } else { format!("{CONSENT_KEY}\\{sub}") }.encode_utf16().chain([0]).collect();
-    let value: Vec<u16> = "Value".encode_utf16().chain([0]).collect();
+    let key: Vec<u16> = key.encode_utf16().chain([0]).collect();
+    let value: Vec<u16> = value.encode_utf16().chain([0]).collect();
     let mut buf = [0u16; 64];
     let mut size = (buf.len() * 2) as u32;
     // SAFETY: NUL-terminated key and value names, a buffer of the size given; RRF_RT_REG_SZ makes
@@ -905,7 +921,12 @@ fn consent_value(hklm: bool, sub: &str) -> Option<String> {
 /// HKCU), or for this exe itself (its own `NonPackaged` entry, its path with `#` for `\\`) is
 /// `refused` + `needs_location` with no WLAN call at all. Allowed, missing or unreadable goes on:
 /// a refusal Windows answers then is still caught where the window catches it (Consent).
+/// Before 24H2 Windows shows Wi-Fi whatever these settings say, so the gate stands aside there,
+/// as the window does; an unreadable build keeps it.
 fn location_gate(svc: &Services) -> Result<(), Failure> {
+    if svc.build.is_some_and(|b| b < 26100) {
+        return Ok(());
+    }
     let deny = |hklm: bool, sub: &str, what: &'static str| (svc.consent)(hklm, sub).filter(|v| v.eq_ignore_ascii_case("Deny")).map(|_| what);
     let own = svc.exe.as_ref().map(|e| format!("NonPackaged\\{}", e.to_string_lossy().replace('\\', "#")));
     let off = deny(true, "", "location services are off for this PC")
