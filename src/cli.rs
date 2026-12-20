@@ -2060,9 +2060,17 @@ impl Watch<'_> {
         (self.from_ms, self.to_ms) = (now, now + self.a.for_ms as i64);
         let mut n: i64 = 0;
         loop {
-            let tick = (self.from_ms + n * POLL_EVERY_MS as i64).min(self.to_ms);
+            let mut tick = (self.from_ms + n * POLL_EVERY_MS as i64).min(self.to_ms);
             if n > 0 && self.wait(tick) {
                 return RunState::Stopped;
+            }
+            // The PC slept or the clock jumped ahead: the ticks missed are not made up back to
+            // back (each would be a reading of now, and every fifth a scan); the watch goes on
+            // from the tick of now. A slow scan makes it late by less than this and catches up.
+            let now = self.svc.now();
+            if now - tick > SCAN_EVERY_MS as i64 {
+                n = (now - self.from_ms) / POLL_EVERY_MS as i64;
+                tick = (self.from_ms + n * POLL_EVERY_MS as i64).min(self.to_ms);
             }
             if !self.a.no_scan && n % (SCAN_EVERY_MS / POLL_EVERY_MS) as i64 == 0 {
                 self.scan_step();
