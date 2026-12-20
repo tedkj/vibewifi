@@ -90,6 +90,10 @@ impl Bss {
 pub struct Air {
     bss: Vec<Bss>,
     at: HashMap<Mac, usize>,
+    /// The signal history of a BSS that went (not heard for GONE_MS), kept while it holds a
+    /// sample under ten minutes old: the chart still draws a plotted network's line up to its
+    /// gap, and the line goes on when it comes back.
+    gone: HashMap<Mac, VecDeque<(u64, i32)>>,
     /// When the latest list was read.
     pub read_ms: Option<u64>,
 }
@@ -167,6 +171,7 @@ impl Air {
                     b.first_ms = heard;
                     b.heard_ms = heard;
                     b.listed = true;
+                    b.history = self.gone.remove(&mac).unwrap_or_default();
                     b.push(heard, rssi);
                     self.bss.push(b);
                 }
@@ -177,13 +182,26 @@ impl Air {
         self.age(now_ms);
     }
 
-    /// Remove what was not heard for GONE_MS.
+    /// Remove what was not heard for GONE_MS; its history is kept aside (`gone`) for ten minutes.
     pub fn age(&mut self, now_ms: u64) {
         let n = self.bss.len();
-        self.bss.retain(|b| now_ms.saturating_sub(b.heard_ms) < GONE_MS);
+        let gone = &mut self.gone;
+        self.bss.retain_mut(|b| {
+            let keep = now_ms.saturating_sub(b.heard_ms) < GONE_MS;
+            if !keep && !b.history.is_empty() {
+                gone.insert(b.raw.bssid, std::mem::take(&mut b.history));
+            }
+            keep
+        });
+        gone.retain(|_, h| h.back().is_some_and(|&(t, _)| now_ms.saturating_sub(t) <= HISTORY_MS));
         if self.bss.len() != n || self.at.len() != n {
             self.reindex();
         }
+    }
+
+    /// The signal history of a BSS, also of one that went within the last ten minutes.
+    pub fn history(&self, m: &Mac) -> Option<&VecDeque<(u64, i32)>> {
+        self.get(m).map(|b| &b.history).or_else(|| self.gone.get(m))
     }
 
     /// The connection's own signal (every 2 s): a sample for the connected BSS. Not a sighting:

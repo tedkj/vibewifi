@@ -1405,7 +1405,7 @@ impl App {
         let any = st.slots.iter().any(|x| x.is_some());
         ui.set_sig_shown(any && st.blocked.is_none());
         let (w, h) = st.sig_size;
-        let series: Vec<Option<Vec<(u64, i32)>>> = st.slots.iter().map(|m| m.map(|m| st.air.get(&m).map(|b| b.history.iter().copied().collect()).unwrap_or_default())).collect();
+        let series: Vec<Option<Vec<(u64, i32)>>> = st.slots.iter().map(|m| m.map(|m| st.air.history(&m).map(|h| h.iter().copied().collect()).unwrap_or_default())).collect();
         let v = chart::signal(w, h, &series, now);
         let lab = |l: &chart::Label| ChartLabel { x: l.x, y: l.y, w: l.w, text: s(&l.text), accent: l.accent };
         ui.set_sig_grid(s(&v.grid));
