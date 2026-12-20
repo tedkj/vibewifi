@@ -20,7 +20,8 @@ exe.
   makes it portable. VibeWiFi itself then writes
   nothing to the PC's profile or registry, but Windows still records that a program ran (Prefetch,
   recent-programs lists) and keeps a note of each program that used location access, by its path,
-  in its privacy settings.
+  in its privacy settings. The Save dialog also remembers the folder and file a CSV was saved to,
+  in its recent lists.
 - A CSV file only where you save one.
 - Its command line's background watches (`VibeWiFi-cli.exe start watch`) keep their run files,
   locks and temporary files in `%LOCALAPPDATA%\com.tedkj.vibewifi\runs` (run files go after 30

@@ -118,9 +118,9 @@ impl Services {
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
 
-/// What Windows records of any program it runs, and of one that uses location: said where
-/// portable mode is (the chip's tip).
-const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry, but Windows still records that a program ran (Prefetch, recent-programs lists) and that it used location access (Privacy settings).";
+/// What Windows records of any program it runs, of one that uses location, and of its Save
+/// dialog: said where portable mode is (the chip's tip).
+const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry, but Windows still records that a program ran (Prefetch, recent-programs lists) and that it used location access (Privacy settings), and the Save dialog remembers the folder and file a CSV was saved to (its recent lists).";
 
 /// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
