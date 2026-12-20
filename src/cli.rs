@@ -2122,7 +2122,8 @@ impl Watch<'_> {
                 last_heard: iso(n.last_ms as i64),
                 gone: n.gone.iter().map(|&(a, b)| (iso(a as i64), iso(b as i64))).collect(),
                 gone_total: n.gone_total,
-                gone_at_end: (end.max(0) as u64).saturating_sub(n.last_ms) > crate::scan::STALE_MS,
+                // Against the last reading, never the planned end a going watch has not reached.
+                gone_at_end: (self.last_ms.max(0) as u64).saturating_sub(n.last_ms) > crate::scan::STALE_MS,
             })
             .collect();
         let c = &self.conn;
