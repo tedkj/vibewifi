@@ -56,7 +56,7 @@ fn main() -> Result<(), slint::PlatformError> {
     #[allow(unused_mut)]
     let mut paths = match &mode {
         vibewifi::portable::Mode::Installed => vibewifi::host::paths(),
-        vibewifi::portable::Mode::Portable { dir } | vibewifi::portable::Mode::ReadOnly { dir } => vibewifi::portable::paths(dir),
+        vibewifi::portable::Mode::Portable { dir } | vibewifi::portable::Mode::ReadOnly { dir, .. } => vibewifi::portable::paths(dir),
     };
     // Live checks and measurements only: the app's folders in a place of the developer's choosing,
     // so nothing touches the real profile. It wins over portable. Never in a shipped build.

@@ -408,12 +408,13 @@ impl Services {
     /// Right before the first write into a portable copy's folders: `VibeWiFi-data` made, the one
     /// folder above the data folder that the shared library does not make. A failure to make it
     /// is left to the write that follows, which refuses in its own words (a write-protected
-    /// stick). A link at that name is refused here: the library would go through it.
+    /// stick). A link at that name, or at its config or local, is refused here: the library would
+    /// go through it.
     fn make_data_root(&self) -> Result<(), Failure> {
         if let Some(dir) = &self.portable {
             let _ = crate::portable::make_data_root(dir);
-            if crate::portable::data_root_is_link(dir) {
-                return Err(core::Failure::refused("VibeWiFi-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link"));
+            if let Some(link) = crate::portable::data_link(dir) {
+                return Err(link_refusal(&link));
             }
         }
         Ok(())
@@ -568,8 +569,9 @@ fn dev(stage: &str) -> bool {
 pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
     let services = || {
         let s = services();
-        // The hooks write into the runs folder: only one on this PC is handed to them.
-        if guard::on_this_pc(&s.paths.local_data) {
+        // The hooks write into the runs folder: only one on this PC, and never one a portable
+        // copy reaches through a link (`portable::data_link`), is handed to them.
+        if guard::on_this_pc(&s.paths.local_data) && s.portable.as_deref().and_then(crate::portable::data_link).is_none() {
             let _ = RUNS_DIR.set(s.runs());
         }
         s
@@ -718,6 +720,14 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
     if needs_own(&l) && !off_pc(svc).is_empty() {
         return Outcome::fail(profile_off_pc());
     }
+    // A portable copy's VibeWiFi-data that is a link, or that has a link as its config or local,
+    // is refused for every command that uses the runs folder: the run machinery would go through
+    // it. Nothing there is opened, so nothing is written either.
+    if needs_own(&l)
+        && let Some(link) = svc.portable.as_deref().and_then(crate::portable::data_link)
+    {
+        return Outcome::fail(link_refusal(&link));
+    }
     let r = match l {
         // core answers help and version itself.
         Line::Core => return Outcome { result: None, error: None },
@@ -798,6 +808,15 @@ fn needs_own(l: &Line) -> bool {
 /// The refusal of a command that needs VibeWiFi's own folders when they are not on this PC.
 fn profile_off_pc() -> core::Failure {
     core::Failure::refused("VibeWiFi's own folders are on another computer (this user's profile is kept on a server), so they were not opened and nothing was done.", PROFILE_OFF_PC)
+}
+
+/// The refusal of a command that needs a portable copy's folders when its `VibeWiFi-data`, or
+/// `config` or `local` in it, is a link (`link`, as `portable::data_link` names it): the folder
+/// that is the link is named, and nothing there is opened.
+fn link_refusal(link: &Path) -> Failure {
+    let name = link.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let what = if name == crate::portable::DATA { "VibeWiFi-data beside the exe".to_string() } else { format!("The {name} folder in VibeWiFi-data beside the exe") };
+    Failure::refused(format!("{what} leads elsewhere through a link, which the command line never follows, so nothing was done."), "link").with_path(link)
 }
 
 /// The path rule on a value as given (text only: nothing is opened). The one way to a `Checked`

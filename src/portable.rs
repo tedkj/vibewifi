@@ -26,8 +26,9 @@ pub enum Mode {
     Installed,
     /// Portable, settings beside the exe.
     Portable { dir: PathBuf },
-    /// Portable, but the exe's folder cannot be written: settings in memory only.
-    ReadOnly { dir: PathBuf },
+    /// Portable, but the exe's folder cannot be written, or `link` (the data folder, or its
+    /// `config` or `local`) is a link: what is saved is read, changes stay in memory.
+    ReadOnly { dir: PathBuf, link: Option<PathBuf> },
 }
 
 impl Mode {
@@ -39,7 +40,7 @@ impl Mode {
     pub fn dir(&self) -> Option<&Path> {
         match self {
             Mode::Installed => None,
-            Mode::Portable { dir } | Mode::ReadOnly { dir } => Some(dir),
+            Mode::Portable { dir } | Mode::ReadOnly { dir, .. } => Some(dir),
         }
     }
 }
@@ -210,10 +211,15 @@ pub fn strip_verbatim(units: &[u16]) -> PathBuf {
 }
 
 /// The mode for an exe at `exe` (its final path). The window's alone: it writes a probe file.
-/// A link at `VibeWiFi-data` makes the copy read-only: nothing is written through it.
+/// A link at `VibeWiFi-data`, or at its `config` or `local`, makes the copy read-only: nothing
+/// is written through it (`data_link`, asked first, so the window can name it).
 pub fn detect(exe: &Path) -> Mode {
     let Some(dir) = portable_dir(exe) else { return Mode::Installed };
-    if writable(&dir) && !data_root_is_link(&dir) { Mode::Portable { dir } } else { Mode::ReadOnly { dir } }
+    match data_link(&dir) {
+        Some(link) => Mode::ReadOnly { dir, link: Some(link) },
+        None if writable(&dir) => Mode::Portable { dir },
+        None => Mode::ReadOnly { dir, link: None },
+    }
 }
 
 /// Whether the exe at `exe` (its final path) runs portable, decided without writing anything:
@@ -239,12 +245,21 @@ pub fn make_data_root(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether `<dir>\VibeWiFi-data` is a link (a junction or a symbolic link). The shared library
-/// takes no link from the data folder down, but this one sits above it, where the library goes
-/// through a junction to a local disk (a profile moved by one works): so the command line refuses
-/// such a link itself, or anyone holding the stick could send its writes into another folder.
+/// Whether `<dir>\VibeWiFi-data`, or `config` or `local` right under it, is a link (a junction
+/// or a symbolic link): `data_link`.
 pub fn data_root_is_link(dir: &Path) -> bool {
+    data_link(dir).is_some()
+}
+
+/// The first of `<dir>\VibeWiFi-data`, its `config` and its `local` that is a link (a junction or
+/// a symbolic link), checked in that order. The shared library takes no link from the data
+/// folder down, but these sit above it or are where the window writes its settings by a plain
+/// path, and the library goes through a junction to a local disk (a profile moved by one works):
+/// so the window and the command line refuse such a link themselves, or anyone holding the stick
+/// could send its writes into another folder. Portable copies only, checked at start.
+pub fn data_link(dir: &Path) -> Option<PathBuf> {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    std::fs::symlink_metadata(dir.join(DATA)).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+    let data = dir.join(DATA);
+    [data.clone(), data.join("config"), data.join("local")].into_iter().find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0))
 }

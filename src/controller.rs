@@ -407,7 +407,9 @@ impl App {
         let data = app.svc.mode.dir().map(|d| d.join(crate::portable::DATA).to_string_lossy().into_owned()).unwrap_or_default();
         ui.set_portable_tip(s(match &app.svc.mode {
             Mode::Portable { .. } => format!("Settings are kept in {data}. {PORTABLE_TRACE}"),
-            Mode::ReadOnly { .. } => format!("{data} cannot be written: settings are kept until VibeWiFi closes. {PORTABLE_TRACE}"),
+            // A link is not written through, though the folder may well be writable: said so.
+            Mode::ReadOnly { link: Some(link), .. } => format!("{} is a link, so VibeWiFi writes nothing there: changes are kept until VibeWiFi closes. {PORTABLE_TRACE}", link.to_string_lossy()),
+            Mode::ReadOnly { link: None, .. } => format!("{data} cannot be written: settings are kept until VibeWiFi closes. {PORTABLE_TRACE}"),
             Mode::Installed => String::new(),
         }));
         ui.set_chan_x(ModelRc::from(app.chan_x.clone()));
@@ -421,7 +423,10 @@ impl App {
         ui.set_detail_left(ModelRc::from(app.detail_left.clone()));
         ui.set_detail_right(ModelRc::from(app.detail_right.clone()));
         app.wire(ui);
-        if app.store.broken() {
+        // A read-only copy writes nothing, so it never promises to keep the file aside.
+        if app.store.broken() && app.store.is_memory_only() {
+            app.toast("prefs.json could not be read: the settings are back to their defaults until VibeWiFi closes, and the file is left as it is.", ToastKind::Error, None);
+        } else if app.store.broken() {
             app.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error, None);
         }
         if matches!(app.svc.mode, Mode::ReadOnly { .. }) {
