@@ -1728,6 +1728,9 @@ impl Report {
         let span = span_ms(&self.from, &self.to).unwrap_or(0).max(0) as u64;
         let over = if going { format!("So far ({})", plural(self.polls as usize, "reading", "readings")) } else { format!("Over {}", words_for(span)) };
         let heard = if self.scanning { format!(" {} heard.", plural(self.networks_total as usize, "network was", "networks were")) } else { String::new() };
+        if c.joined == 0 && self.polls > 0 && c.errors >= self.polls {
+            return format!("{over}, the Wi-Fi connection could not be read.{heard}");
+        }
         if c.joined == 0 {
             return format!("{over}, this PC was not connected to Wi-Fi.{heard}");
         }
@@ -1950,13 +1953,18 @@ impl Watch<'_> {
         let w = Arc::clone(&self.svc.wlan);
         let now = self.svc.now();
         self.polls += 1;
-        let c = match read_conn(&*w, g) {
-            Ok(Some(c)) => c,
-            Ok(None) => {
+        let c = match w.connection(g) {
+            Ok(c) => c,
+            Err(e @ wlan::Error::Consent) => return self.end_with(wlan_failure(&e)),
+            Err(e) => {
                 self.conn.errors += 1;
+                // The adapter or the WLAN service gone, or the radio off: there is no connection
+                // then, so a drop begins as for "not connected". Another error says nothing either way.
+                if matches!(e, wlan::Error::Gone | wlan::Error::NoService | wlan::Error::RadioOff) && self.conn.current.take().is_some() && self.conn.down_since.is_none() {
+                    self.conn.down_since = Some(now);
+                }
                 return;
             }
-            Err(f) => return self.end_with(f),
         };
         self.readings += 1;
         let Some(c) = c else {
