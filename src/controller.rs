@@ -1049,7 +1049,7 @@ impl App {
         let tz = &self.svc.tz;
         let time = |ms: u64| view::full(&tz(ms));
         let vendor = |m: &Mac| view::vendor_full(m);
-        let ctx = export::Ctx { connected: st.conn.as_ref().map(|c| c.bssid), time: &time, vendor: &vendor };
+        let ctx = export::Ctx { connected: st.conn.as_ref().map(|c| c.bssid), time: &time, vendor: &vendor, now: self.now() };
         (export::csv(&rows, &(self.svc.csv)(), &ctx), rows.len())
     }
 

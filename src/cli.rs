@@ -1352,12 +1352,12 @@ fn connection(look: &Look, svc: &Services) -> Result<J, Failure> {
 /// locale's, which a script cannot know) and every BSSID masked as in the JSON unless `--private`:
 /// each address the file names, the rows' and the OWE pairs', is replaced by its masked
 /// text, the vendor named from the shown bytes alone, and equal signals ordered by first sight.
-fn csv_text(air: &Air, conn: Option<Mac>, private: bool, seen: &HashMap<Mac, usize>, svc: &Services) -> String {
+fn csv_text(air: &Air, conn: Option<Mac>, private: bool, seen: &HashMap<Mac, usize>, now: u64, svc: &Services) -> String {
     let mut rows: Vec<&Bss> = air.all().iter().collect();
     by_signal(&mut rows, seen);
     let time = |ms: u64| view::full(&svc.local(ms));
     let vendor = |m: &Mac| vendor_full_of(m, private);
-    let ctx = crate::export::Ctx { connected: conn, time: &time, vendor: &vendor };
+    let ctx = crate::export::Ctx { connected: conn, time: &time, vendor: &vendor, now };
     let body = crate::export::csv(&rows, &CsvFormat::default(), &ctx);
     if private {
         return body;
@@ -1452,7 +1452,7 @@ fn scan(a: &ScanArgs, call: &Call, svc: &Services) -> Outcome<J> {
     let mut error = None;
     if let Some(out) = call.file("--csv") {
         let shown_path = out.path.shown();
-        let body = csv_text(&air, conn_mac, private, &seen, svc);
+        let body = csv_text(&air, conn_mac, private, &seen, now, svc);
         match call.write("--csv", body.as_bytes()) {
             Ok(()) => result.set("csv_file", core::lossy_os(shown_path.as_os_str()).0),
             Err(inner) => error = Some(Failure { state: inner.state, detail: inner.detail, ..Failure::new("partial", "The scan is done, but its CSV file could not be written.").with_path(&shown_path) }),

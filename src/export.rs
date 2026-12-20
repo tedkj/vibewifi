@@ -68,6 +68,9 @@ pub struct Ctx<'a> {
     pub time: &'a dyn Fn(u64) -> String,
     /// The vendor column's text for a BSSID.
     pub vendor: &'a dyn Fn(&text::Mac) -> String,
+    /// Now, Unix ms: seen_now says "yes" by the table's SEEN rule (`Bss::fresh`), heard within
+    /// 25 s and in the latest list.
+    pub now: u64,
 }
 
 pub const HEAD: [&str; 29] = [
@@ -141,7 +144,7 @@ pub fn csv(rows: &[&Bss], f: &CsvFormat, ctx: &Ctx) -> String {
             (load.map(|l| f.num(l.utilization as f64 * 100.0 / 255.0, 1)).unwrap_or_default(), false),
             ((ctx.time)(b.first_ms), false),
             ((ctx.time)(b.heard_ms), false),
-            (if b.listed { "yes" } else { "" }.into(), false),
+            (if b.fresh(ctx.now) { "yes" } else { "" }.into(), false),
             (notes.join("; "), true),
         ];
         debug_assert_eq!(fields.len(), HEAD.len());
