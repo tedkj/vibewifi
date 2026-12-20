@@ -15,7 +15,9 @@ exe.
 
 - Settings only, in `%APPDATA%\com.tedkj.vibewifi`. Run from a USB stick (or with a file named
   `portable` next to the exe) it keeps them in `VibeWiFi-data` beside the exe instead, and the
-  command line's background watches keep their run files there too. VibeWiFi itself then writes
+  command line's background watches keep their run files there too. A copy on the drive that
+  holds Windows or your AppData folder is never taken for a stick: only a file named portable
+  makes it portable. VibeWiFi itself then writes
   nothing to the PC's profile or registry, but Windows still records that a program ran (Prefetch,
   recent-programs lists) and keeps a note of each program that used location access, by its path,
   in its privacy settings.
