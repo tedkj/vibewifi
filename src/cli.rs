@@ -2692,7 +2692,7 @@ fn runs(limit: usize, svc: &Services) -> Result<J, Failure> {
         let stale = run.stale(cli_runs::held(&cfg, id));
         let r = Report::from_value(&run.doc, &cfg).filter(|r| r.run.as_ref().is_some_and(|m| m.id == id))?;
         going += usize::from(run.going && !stale);
-        Some(obj! { "id" => id, "file" => core::lossy_os(shown_place(file, svc).as_os_str()).0, "state" => r.state.map(RunState::word), "stale" => stale, "from" => r.from.as_str(), "to" => r.to.as_str(), "networks" => r.rows.len(), "summary" => r.summary() })
+        Some(obj! { "id" => id, "file" => core::lossy_os(shown_place(file, svc).as_os_str()).0, "state" => r.state.map(RunState::word), "stale" => stale, "from" => r.from.as_str(), "to" => r.to.as_str(), "networks" => r.networks_total, "summary" => r.summary() })
     })?;
     // Files that are no VibeWiFi run are not runs (the machinery counts every id-named file).
     let total = listing.total.saturating_sub(listing.skipped);
