@@ -214,7 +214,7 @@ const START: Cmd = Cmd {
     examples: &["start watch --for 8h --no-scan --samples C:\\Temp\\wifi.csv"],
     result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place, so ok means the watch has begun.",
     notes: &[
-        "A background copy of VibeWiFi-cli.exe does the watch (no window, not tied to the caller). Its file holds the watch's document (as watch answers, plus state (waiting | running | done | stopped | failed) and run), rewritten whole at least every 5 seconds. While the run goes on its file is replaced whole now and then: a reader that finds it missing for an instant should try once more. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibeWiFi's own runs folder (or at its data folder) refuses every background run (state link).",
+        "A background copy of VibeWiFi-cli.exe does the watch (no window, not tied to the caller). Its file holds the watch's document (as watch answers, plus state (waiting | running | done | stopped | failed) and run), rewritten whole at least every 5 seconds; window.read_to is the time of its last reading (its start before the first). While the run goes on its file is replaced whole now and then: a reader that finds it missing for an instant should try once more. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibeWiFi's own runs folder (or at its data folder) refuses every background run (state link).",
         "One background watch at a time (two would scan twice as often): a second start is refused with error busy (state cap) and the live run's id in error.items.",
         "The copy looks for the adapter before it takes its place, so start answers no_adapter, no_such_interface and the like itself; it records nothing before it holds its place.",
     ],
@@ -223,7 +223,7 @@ const START: Cmd = Cmd {
 
 const STATUS: Cmd = Cmd {
     examples: &["status 20261124-140000-3fa2"],
-    result: "As watch answers, rebuilt from the run file (every field checked, summary made again, nothing else of the file printed), plus state, run, stale (true when a going run's process is gone), quiet_ms (how long a going run's file has not been rewritten), error { code, message, state } when the run ended with one (refused or partial, state needs_location: location access went; io, state ended_unfinished: its process ended before it finished), settled (true when status found the run's process gone and settled the run as failed first; runs and stop do the same), and source: \"file\" when a path was given. A file that is not a VibeWiFi run file is refused (state not_run_file).",
+    result: "As watch answers, rebuilt from the run file (every field checked, summary made again, nothing else of the file printed), plus state, run, stale (true when a going run's process is gone), quiet_ms (how long a going run's file has not been rewritten), error { code, message, state } when the run ended with one (refused or partial, state needs_location: location access went; io, state ended_unfinished: its process ended before it finished; window.to is then its last reading, not its planned end, unless the file is of VibeWiFi 0.2.5 or older, which did not keep that time), settled (true when status found the run's process gone and settled the run as failed first; runs and stop do the same), and source: \"file\" when a path was given. A file that is not a VibeWiFi run file is refused (state not_run_file).",
     ..core::STATUS
 };
 
@@ -537,10 +537,16 @@ fn mark_failed(at: Option<&str>) {
 }
 
 /// The run file a panic leaves: the last saved result with state failed and its summary said so,
-/// and error internal with the panic's place in the code.
+/// its window ended at its last reading, and error internal with the panic's place in the code.
 fn failed_document(mut result: J, at: Option<&str>) -> String {
     result.set("summary", "The watch failed.");
     result.set("state", "failed");
+    if let Some(mut w) = result.get("window").cloned()
+        && let Some(t) = w.get("read_to").cloned()
+    {
+        w.set("to", t);
+        result.set("window", w);
+    }
     let f = Failure { detail: at.map(str::to_string), ..Failure::new("internal", INTERNAL) };
     run_document(&result, Some(&f))
 }
@@ -1533,6 +1539,9 @@ struct Report {
     iface: IfaceRow,
     from: String,
     to: String,
+    /// A background watch's last reading (its start before the first): where its window ends when
+    /// its process dies. None in a foreground watch's, and in a run file of 0.2.5 or older.
+    read_to: Option<String>,
     scanning: bool,
     scans: u64,
     scan_failures: u64,
@@ -1687,7 +1696,11 @@ impl Report {
             iface.set("guid", g.as_str());
         }
         v.push(("interface", iface));
-        v.push(("window", obj! { "from" => self.from.as_str(), "to" => self.to.as_str(), "scan_every_ms" => self.scanning.then_some(SCAN_EVERY_MS), "connected_every_ms" => POLL_EVERY_MS }));
+        let mut window = obj! { "from" => self.from.as_str(), "to" => self.to.as_str(), "scan_every_ms" => self.scanning.then_some(SCAN_EVERY_MS), "connected_every_ms" => POLL_EVERY_MS };
+        if let Some(t) = &self.read_to {
+            window.set("read_to", t.as_str());
+        }
+        v.push(("window", window));
         v.push(("scans", J::from(self.scans)));
         v.push(("scan_failures", J::from(self.scan_failures)));
         v.push(("polls", J::from(self.polls)));
@@ -1745,7 +1758,13 @@ impl Report {
             return if going { "The watch has not taken a reading yet.".into() } else { "The watch took no reading.".into() };
         }
         let span = span_ms(&self.from, &self.to).unwrap_or(0).max(0) as u64;
-        let over = if going { format!("So far ({})", plural(self.polls as usize, "reading", "readings")) } else { format!("Over {}", words_for(span)) };
+        let over = match self.state {
+            _ if going => format!("So far ({})", plural(self.polls as usize, "reading", "readings")),
+            // Its process died or panicked: how long it watched is known only from `read_to`.
+            Some(RunState::Failed) if self.read_to.is_some() => format!("The watch ended early, after {}. Until then", words_for(span)),
+            Some(RunState::Failed) => "The watch ended early. Until then".to_string(),
+            _ => format!("Over {}", words_for(span)),
+        };
         let heard = if self.scanning { format!(" {} heard.", plural(self.networks_total as usize, "network was", "networks were")) } else { String::new() };
         if c.joined == 0 && self.polls > 0 && c.errors >= self.polls {
             return format!("{over}, the Wi-Fi connection could not be read.{heard}");
@@ -2173,6 +2192,7 @@ impl Watch<'_> {
             iface: IfaceRow { alias: self.iface.alias.clone(), description: self.iface.name.clone(), guid: private.then(|| wlan::guid_text(self.iface.guid)) },
             from: iso(self.from_ms),
             to: iso(end),
+            read_to: state.map(|_| iso(self.last_ms)),
             scanning: !self.a.no_scan,
             scans: self.scans,
             scan_failures: self.scan_failures,
@@ -2271,7 +2291,7 @@ fn watch_now(a: &WatchArgs, call: &Call, svc: &Services) -> Outcome<J> {
 impl Report {
     /// A foreground watch's answer: the report without its run state.
     fn json_plain(&self) -> J {
-        Report { state: None, run: None, ..self.clone() }.json()
+        Report { state: None, run: None, read_to: None, ..self.clone() }.json()
     }
 }
 
@@ -2293,6 +2313,7 @@ fn waiting_report(a: &WatchArgs, run: RunMeta) -> Report {
         state: Some(RunState::Waiting),
         from: run.from.clone(),
         to: run.to.clone(),
+        read_to: None,
         run: Some(run),
         iface: IfaceRow::default(),
         scanning: !a.no_scan,
@@ -2579,6 +2600,10 @@ impl Report {
             iface,
             from: time_of(w.get("from")?)?,
             to: time_of(w.get("to")?)?,
+            read_to: match w.get("read_to") {
+                None => None,
+                Some(t) => Some(time_of(t)?),
+            },
             scanning,
             scans: u(r, "scans")?,
             scan_failures: u(r, "scan_failures")?,
@@ -2624,6 +2649,9 @@ fn settle_dead(cfg: &cli_runs::Config, host: &RunHost, id: &str) -> Option<cli_r
     let rewrite = |rf: &cli_runs::RunFile| -> cli_runs::Settled {
         let mut r = Report::from_value(&rf.doc, cfg).filter(|r| r.run.as_ref().is_some_and(|m| m.id == id))?;
         r.state = Some(RunState::Failed);
+        if let Some(t) = &r.read_to {
+            r.to = t.clone();
+        }
         let f = Failure::new("io", "The watch's process ended before it finished.").with_state("ended_unfinished");
         Some((RunState::Failed, run_document(&r.json(), Some(&f)).into_bytes()))
     };
