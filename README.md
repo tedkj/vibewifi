@@ -93,7 +93,7 @@ A real run:
 > VibeWiFi-cli.exe version
 {
   "app": "vibewifi",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "contract": 2,
   "elevated": false,
   "command": "version",
@@ -116,7 +116,7 @@ Developer Ted Kenneth Johansen" (right-click the file, Properties, Digital Signa
 SHA-256 with the one in `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\VibeWiFi_0.2.5_x64-setup.exe
+Get-FileHash .\VibeWiFi_0.3.0_x64-setup.exe
 ```
 
 There is a portable copy too, `VibeWiFi_<version>_x64-portable.zip`, on the same release page: the
