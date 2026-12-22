@@ -2141,13 +2141,16 @@ impl Watch<'_> {
             // The PC slept or the clock jumped ahead: the ticks missed are not made up back to
             // back (each would be a reading of now, and every fifth a scan); the watch goes on
             // from the tick of now. A slow scan makes it late by less than this and catches up.
+            // It scans at once, whichever tick that is: it may be the last one, and what is on the
+            // air now is heard only by a scan.
             let now = self.svc.now();
-            if now - tick > SCAN_EVERY_MS as i64 {
+            let woke = now - tick > SCAN_EVERY_MS as i64;
+            if woke {
                 n = (now - self.from_ms) / POLL_EVERY_MS as i64;
                 tick = (self.from_ms + n * POLL_EVERY_MS as i64).min(self.to_ms);
             }
             self.awake();
-            if !self.a.no_scan && n % (SCAN_EVERY_MS / POLL_EVERY_MS) as i64 == 0 {
+            if !self.a.no_scan && (woke || n % (SCAN_EVERY_MS / POLL_EVERY_MS) as i64 == 0) {
                 self.scan_step();
             }
             if self.cut.is_none() {
