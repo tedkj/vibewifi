@@ -256,10 +256,10 @@ pub fn data_root_is_link(dir: &Path) -> bool {
 /// folder down, but these sit above it or are where the window writes its settings by a plain
 /// path, and the library goes through a junction to a local disk (a profile moved by one works):
 /// so the window and the command line refuse such a link themselves, or anyone holding the stick
-/// could send its writes into another folder. Portable copies only, checked at start.
+/// could send its writes into another folder. Portable copies only, checked at start. A folder
+/// OneDrive keeps carries a reparse point too, but one that leads nowhere else: std says symlink
+/// only for a symbolic link or a junction, so such a folder is the plain folder it looks like.
 pub fn data_link(dir: &Path) -> Option<PathBuf> {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     let data = dir.join(DATA);
-    [data.clone(), data.join("config"), data.join("local")].into_iter().find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0))
+    [data.clone(), data.join("config"), data.join("local")].into_iter().find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()))
 }
