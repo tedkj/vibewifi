@@ -177,9 +177,9 @@ const SCAN: Cmd = Cmd {
 };
 
 const WATCH_RESULT: &str = concat!(
-    "summary (the connection over the window: its network, signal range, roams and drops; never a neighbour's name), interface { alias, description, guid (with --private) }, window { from, to, scan_every_ms (null with --no-scan), connected_every_ms }, scans, scan_failures (scans Windows did not make or answer), polls, ",
+    "summary (the connection over the window: its network, signal range, roams and drops; never a neighbour's name), interface { alias, description, guid (with --private) }, window { from, to, scan_every_ms (null with --no-scan), connected_every_ms, not_watched_ms (how much of it nothing was read, most likely because the PC was asleep) }, scans, scan_failures (scans Windows did not make or answer), polls, ",
     "connected { ssid (the network last joined, null when hidden or never connected), joined (how many networks the connection was on), samples (signal readings), signal_dbm { min, avg, max } (null without readings), below_70 (readings weaker than -70 dBm), roams [ { at, from_key, to_key, channel } ], roams_total, disconnects [ { from, to (null while still down at the end), duration_ms } ], disconnects_total, poll_errors }, ",
-    "networks [ { key, ssid, bssid, vendor, band, channel, samples, signal_dbm { min, avg, max, last }, first_heard, last_heard, gone_for [ { from, to } ] (not heard for over 25 s, the window's chart rule; at most 20), gone_total, gone_at_end } ] (the matched ones heard by scans, strongest on average first; none with --no-scan), networks_total, more, untracked (networks heard past the 4096 a watch keeps numbers for), withheld."
+    "networks [ { key, ssid, bssid, vendor, band, channel, samples, signal_dbm { min, avg, max, last }, first_heard, last_heard, gone_for [ { from, to } ] (not heard for over 25 s, the window's chart rule, time not watched left out; at most 20), gone_total, gone_at_end } ] (the matched ones heard by scans, strongest on average first; none with --no-scan), networks_total, more, untracked (networks heard past the 4096 a watch keeps numbers for), withheld."
 );
 
 const WATCH: Cmd = Cmd {
@@ -1542,6 +1542,8 @@ struct Report {
     /// A background watch's last reading (its start before the first): where its window ends when
     /// its process dies. None in a foreground watch's, and in a run file of 0.2.5 or older.
     read_to: Option<String>,
+    /// How much of the window nothing was read (`Watch::awake`).
+    not_watched_ms: u64,
     scanning: bool,
     scans: u64,
     scan_failures: u64,
@@ -1622,6 +1624,21 @@ struct NetRow {
     gone_at_end: bool,
 }
 
+/// The stretches over 25 s (`scan::STALE_MS`) from `from` to `to` in which a network was not heard:
+/// what is left of that silence around the times nobody listened (`asleep`, oldest first).
+fn silences(asleep: &[(u64, u64)], from: u64, to: u64) -> Vec<(u64, u64)> {
+    let mut since = from;
+    let mut out = Vec::new();
+    for &(a, b) in asleep.iter().filter(|s| s.1 > from).chain([&(to, to)]) {
+        let until = a.min(to);
+        if until.saturating_sub(since) > crate::scan::STALE_MS {
+            out.push((since, until));
+        }
+        since = since.max(b);
+    }
+    out
+}
+
 /// How long between two RFC 3339 times this app wrote (their offsets are in them).
 fn span_ms(a: &str, b: &str) -> Option<i64> {
     Some(iso_unix_ms(b)? - iso_unix_ms(a)?)
@@ -1696,7 +1713,7 @@ impl Report {
             iface.set("guid", g.as_str());
         }
         v.push(("interface", iface));
-        let mut window = obj! { "from" => self.from.as_str(), "to" => self.to.as_str(), "scan_every_ms" => self.scanning.then_some(SCAN_EVERY_MS), "connected_every_ms" => POLL_EVERY_MS };
+        let mut window = obj! { "from" => self.from.as_str(), "to" => self.to.as_str(), "scan_every_ms" => self.scanning.then_some(SCAN_EVERY_MS), "connected_every_ms" => POLL_EVERY_MS, "not_watched_ms" => self.not_watched_ms };
         if let Some(t) = &self.read_to {
             window.set("read_to", t.as_str());
         }
@@ -1758,12 +1775,13 @@ impl Report {
             return if going { "The watch has not taken a reading yet.".into() } else { "The watch took no reading.".into() };
         }
         let span = span_ms(&self.from, &self.to).unwrap_or(0).max(0) as u64;
+        let slept = |before: &str, after: &str| if self.not_watched_ms > 0 { format!("{before}{} not watched, probably because the PC was asleep{after}", words_for(self.not_watched_ms)) } else { String::new() };
         let over = match self.state {
-            _ if going => format!("So far ({})", plural(self.polls as usize, "reading", "readings")),
+            _ if going => format!("So far ({}{})", plural(self.polls as usize, "reading", "readings"), slept("; ", "")),
             // Its process died or panicked: how long it watched is known only from `read_to`.
-            Some(RunState::Failed) if self.read_to.is_some() => format!("The watch ended early, after {}. Until then", words_for(span)),
+            Some(RunState::Failed) if self.read_to.is_some() => format!("The watch ended early, after {}{}. Until then", words_for(span), slept(" (", ")")),
             Some(RunState::Failed) => "The watch ended early. Until then".to_string(),
-            _ => format!("Over {}", words_for(span)),
+            _ => format!("Over {}{}", words_for(span), slept(" (", ")")),
         };
         let heard = if self.scanning { format!(" {} heard.", plural(self.networks_total as usize, "network was", "networks were")) } else { String::new() };
         if c.joined == 0 && self.polls > 0 && c.errors >= self.polls {
@@ -1859,6 +1877,8 @@ struct Watch<'a> {
     from_ms: i64,
     to_ms: i64,
     last_ms: i64,
+    /// The times nobody listened, from the last reading before to the first moment after.
+    asleep: Vec<(u64, u64)>,
     scans: u64,
     scan_failures: u64,
     polls: u64,
@@ -1890,6 +1910,7 @@ fn begin<'a>(a: &'a WatchArgs, svc: &'a Services, live: Option<&'a Live>) -> Res
         from_ms: now,
         to_ms: now + a.for_ms as i64,
         last_ms: now,
+        asleep: Vec::new(),
         scans: 0,
         scan_failures: 0,
         polls: 0,
@@ -1913,10 +1934,23 @@ impl Watch<'_> {
         }
     }
 
+    /// The watch is at it now. More than a scan's 10 s since the last time it was: the PC slept (or
+    /// the clock jumped ahead), and nothing was read in between.
+    fn awake(&mut self) {
+        let now = self.svc.now();
+        if now - self.last_ms > SCAN_EVERY_MS as i64 {
+            self.asleep.push((self.last_ms.max(0) as u64, now.max(0) as u64));
+        }
+        self.last_ms = now;
+    }
+
     /// One scan: the list into the air, and a reading for every matched network it heard anew.
     fn scan_step(&mut self) {
         let g = self.iface.guid;
-        match scan_once(&*self.svc.wlan, g, self.svc) {
+        let scanned = scan_once(&*self.svc.wlan, g, self.svc);
+        // Before the list counts: the PC may have slept while Windows scanned.
+        self.awake();
+        match scanned {
             Ok((end, _, list)) => {
                 self.scans += 1;
                 self.readings += 1;
@@ -1939,7 +1973,7 @@ impl Watch<'_> {
     }
 
     /// Every matched BSS the last list heard since its last reading: a reading (at the time
-    /// Windows heard it), a gap when it had not been heard for over 25 s (`scan::STALE_MS`).
+    /// Windows heard it), a gap when it had not been heard for over 25 s (`silences`).
     fn record_heard(&mut self, seen: &HashMap<Mac, usize>) {
         let private = self.private();
         let mut heard: Vec<&Bss> = self.air.all().iter().filter(|b| b.listed && self.recorded.get(&b.raw.bssid).is_none_or(|&t| b.heard_ms > t)).filter(|b| matches(b, &self.a.filter, private)).collect();
@@ -1966,10 +2000,12 @@ impl Watch<'_> {
                 self.nets.insert(m, NetAgg { key, bssid: m, ssid, vendor: vendor_of(&m, private), band: b.band, ch: channel_of(&b), samples: 0, sum: 0, min: dbm, max: dbm, last: dbm, first_ms: b.heard_ms, last_ms: b.heard_ms, gone: Vec::new(), gone_total: 0 });
             }
             let n = self.nets.get_mut(&m).expect("just made");
-            if n.samples > 0 && b.heard_ms.saturating_sub(n.last_ms) > crate::scan::STALE_MS {
-                n.gone_total += 1;
-                if n.gone.len() < GONE_LISTED {
-                    n.gone.push((n.last_ms, b.heard_ms));
+            if n.samples > 0 {
+                for gap in silences(&self.asleep, n.last_ms, b.heard_ms) {
+                    n.gone_total += 1;
+                    if n.gone.len() < GONE_LISTED {
+                        n.gone.push(gap);
+                    }
                 }
             }
             n.samples += 1;
@@ -2095,7 +2131,7 @@ impl Watch<'_> {
     /// `--no-scan`), the first at its start, the last at its end. The state it ended in.
     fn go(&mut self) -> RunState {
         let now = self.svc.now();
-        (self.from_ms, self.to_ms) = (now, now + self.a.for_ms as i64);
+        (self.from_ms, self.to_ms, self.last_ms) = (now, now + self.a.for_ms as i64, now);
         let mut n: i64 = 0;
         loop {
             let mut tick = (self.from_ms + n * POLL_EVERY_MS as i64).min(self.to_ms);
@@ -2110,13 +2146,14 @@ impl Watch<'_> {
                 n = (now - self.from_ms) / POLL_EVERY_MS as i64;
                 tick = (self.from_ms + n * POLL_EVERY_MS as i64).min(self.to_ms);
             }
+            self.awake();
             if !self.a.no_scan && n % (SCAN_EVERY_MS / POLL_EVERY_MS) as i64 == 0 {
                 self.scan_step();
             }
             if self.cut.is_none() {
                 self.poll_step();
             }
-            self.last_ms = self.svc.now();
+            self.awake();
             if self.cut.is_some() || tick >= self.to_ms {
                 return RunState::Done;
             }
@@ -2161,7 +2198,7 @@ impl Watch<'_> {
                 gone: n.gone.iter().map(|&(a, b)| (iso(a as i64), iso(b as i64))).collect(),
                 gone_total: n.gone_total,
                 // Against the last reading, never the planned end a going watch has not reached.
-                gone_at_end: (self.last_ms.max(0) as u64).saturating_sub(n.last_ms) > crate::scan::STALE_MS,
+                gone_at_end: !silences(&self.asleep, n.last_ms, self.last_ms.max(0) as u64).is_empty(),
             })
             .collect();
         let c = &self.conn;
@@ -2193,6 +2230,8 @@ impl Watch<'_> {
             from: iso(self.from_ms),
             to: iso(end),
             read_to: state.map(|_| iso(self.last_ms)),
+            // Up to the window's end: a PC may wake long after it.
+            not_watched_ms: self.asleep.iter().map(|&(a, b)| b.min(end.max(0) as u64).saturating_sub(a)).sum(),
             scanning: !self.a.no_scan,
             scans: self.scans,
             scan_failures: self.scan_failures,
@@ -2314,6 +2353,7 @@ fn waiting_report(a: &WatchArgs, run: RunMeta) -> Report {
         from: run.from.clone(),
         to: run.to.clone(),
         read_to: None,
+        not_watched_ms: 0,
         run: Some(run),
         iface: IfaceRow::default(),
         scanning: !a.no_scan,
@@ -2603,6 +2643,11 @@ impl Report {
             read_to: match w.get("read_to") {
                 None => None,
                 Some(t) => Some(time_of(t)?),
+            },
+            // A run file of 0.2.5 or older does not say.
+            not_watched_ms: match w.get("not_watched_ms") {
+                None => 0,
+                Some(n) => n.as_u64()?,
             },
             scanning,
             scans: u(r, "scans")?,
