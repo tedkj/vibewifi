@@ -256,6 +256,9 @@ struct St {
     iface: Option<Guid>,
     /// Bumped whenever the interface looked at changes: answers for an older one do nothing.
     epoch: u64,
+    /// The last epoch with a connection: the same as `epoch` once the interface looked at has
+    /// been seen connected.
+    joined: Option<u64>,
     scanning: bool,
     /// Refresh (or another interface) asked for while a scan was out: one more when it is back.
     again: bool,
@@ -642,8 +645,10 @@ impl App {
             }
             st.scanning = true;
             st.again = false;
-            // None ever picked: the one looked at now stays, also when its connection drops.
-            (st.epoch, wlan::parse_guid(&st.prefs.interface).or(st.iface))
+            // None ever picked: the one looked at now stays when its connection drops, but one
+            // never seen connected gives way to the one that connects.
+            let seen = st.iface.filter(|_| st.joined == Some(st.epoch));
+            (st.epoch, wlan::parse_guid(&st.prefs.interface).or(seen))
         };
         let w = self.svc.wlan.clone();
         self.bg(move || Msg::Scanned { epoch, rep: scan_job(&*w, want) });
@@ -747,6 +752,9 @@ impl App {
                                     Some(Ok(c)) => {
                                         st.conn = c;
                                         st.conn_unknown = false;
+                                        if st.conn.is_some() {
+                                            st.joined = Some(st.epoch);
+                                        }
                                     }
                                     Some(Err(_)) => st.conn_unknown = true,
                                     None => {}
@@ -796,6 +804,9 @@ impl App {
             Ok(c) => {
                 st.conn = c;
                 st.conn_unknown = false;
+                if st.conn.is_some() {
+                    st.joined = Some(st.epoch);
+                }
             }
             Err(Error::Consent) => {
                 // Location access went while the window was open: the next scan says so.
