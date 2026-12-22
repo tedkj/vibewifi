@@ -642,7 +642,8 @@ impl App {
             }
             st.scanning = true;
             st.again = false;
-            (st.epoch, wlan::parse_guid(&st.prefs.interface))
+            // None ever picked: the one looked at now stays, also when its connection drops.
+            (st.epoch, wlan::parse_guid(&st.prefs.interface).or(st.iface))
         };
         let w = self.svc.wlan.clone();
         self.bg(move || Msg::Scanned { epoch, rep: scan_job(&*w, want) });
