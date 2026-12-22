@@ -1191,7 +1191,7 @@ fn connected_json(c: &Conn, b: Option<&Bss>, signal: Option<i32>, key: Option<St
         "escaped" => escaped,
         "bssid" => shown_bssid(&c.bssid, private),
         "vendor" => vendor_of(&c.bssid, private),
-        "signal_dbm" => signal.or(b.map(|b| b.raw.rssi)).map(i64::from),
+        "signal_dbm" => signal.map(i64::from),
         "quality_pct" => c.quality,
         "rx_kbps" => c.rx_kbps,
         "tx_kbps" => c.tx_kbps,
@@ -1325,9 +1325,10 @@ fn connection(look: &Look, svc: &Services) -> Result<J, Failure> {
         };
         match w.bss_list(g) {
             Ok(l) => {
-                let mut air = Air::default();
-                air.apply(l.into_iter().filter(|r| r.bssid == c.bssid).collect(), svc.now().max(0) as u64);
-                bss = air.get(&c.bssid).cloned();
+                let now = svc.now().max(0) as u64;
+                bss = Air::of(l.into_iter().filter(|r| r.bssid == c.bssid).collect(), now).get(&c.bssid).cloned();
+                // The entry's signal stands in for the one now only while it is recent.
+                signal = signal.or(bss.as_ref().filter(|b| b.age(now) < crate::scan::GONE_MS).map(|b| b.raw.rssi));
             }
             Err(e @ wlan::Error::Consent) => return Err(wlan_failure(&e)),
             Err(_) => {}
@@ -1349,7 +1350,7 @@ fn connection(look: &Look, svc: &Services) -> Result<J, Failure> {
                 }
                 s.push_str(&format!(" ({} MHz)", b.span.width.text()));
             }
-            if let Some(v) = signal.or(bss.as_ref().map(|b| b.raw.rssi)) {
+            if let Some(v) = signal {
                 s.push_str(&format!(", {v} dBm"));
             }
             s.push_str(&format!(", {} Mb/s.", c.rx_kbps / 1000));
@@ -1421,7 +1422,7 @@ fn scan(a: &ScanArgs, call: &Call, svc: &Services) -> Outcome<J> {
         keys.key(&b.raw.bssid);
     }
     let connected = match &conn {
-        Some(Some(c)) => connected_json(c, air.get(&c.bssid), None, keys.key(&c.bssid), private),
+        Some(Some(c)) => connected_json(c, air.get(&c.bssid), air.get(&c.bssid).map(|b| b.raw.rssi), keys.key(&c.bssid), private),
         _ => J::Null,
     };
     let rows: Vec<J> = shown.iter().take(a.limit).map(|b| network_json(b, keys.get(&b.raw.bssid), conn_mac, now, a, &mut keys)).collect();
@@ -2060,7 +2061,7 @@ impl Watch<'_> {
             // Its channel from Windows' cached list (no scan), read only when the access point
             // changes; refused for location access, the watch ends.
             match w.bss_list(g) {
-                Ok(l) => self.air.apply(l, now.max(0) as u64),
+                Ok(l) => self.air = Air::of(l.into_iter().filter(|r| r.bssid == c.bssid).collect(), now.max(0) as u64),
                 Err(e @ wlan::Error::Consent) => return self.end_with(wlan_failure(&e)),
                 Err(_) => {}
             }

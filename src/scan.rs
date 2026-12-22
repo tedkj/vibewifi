@@ -124,10 +124,26 @@ impl Air {
         self.at = self.bss.iter().enumerate().map(|(i, b)| (b.raw.bssid, i)).collect();
     }
 
+    /// What one list holds, however long ago each BSS was heard: for a BSS known to be there (the
+    /// connected one), which an old entry still describes.
+    pub fn of(list: Vec<RawBss>, now_ms: u64) -> Air {
+        let mut air = Air::default();
+        air.take(list, now_ms);
+        air.reindex();
+        air
+    }
+
     /// The list Windows gave at `now_ms`. A BSS heard since the last list gets a signal sample;
     /// one only Windows' cache still holds keeps its last heard time; one missing from the list
     /// is no longer listed (dimmed); one not heard for GONE_MS goes (also one Windows still lists).
     pub fn apply(&mut self, list: Vec<RawBss>, now_ms: u64) {
+        self.take(list, now_ms);
+        // Ageing indexes again whenever the index and the list differ (new ones, gone ones).
+        self.age(now_ms);
+    }
+
+    /// `apply` before its ageing; the index is behind the list after it.
+    fn take(&mut self, list: Vec<RawBss>, now_ms: u64) {
         // One entry per BSSID: the most recently heard (a BSS can be listed twice, once per PHY).
         let mut newest: HashMap<Mac, (u64, RawBss)> = HashMap::with_capacity(list.len());
         for r in list {
@@ -178,8 +194,6 @@ impl Air {
             }
         }
         self.read_ms = Some(now_ms);
-        // Ageing indexes again whenever the index and the list differ (new ones, gone ones).
-        self.age(now_ms);
     }
 
     /// Remove what was not heard for GONE_MS; its history is kept aside (`gone`) for ten minutes.
