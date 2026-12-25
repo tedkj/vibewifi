@@ -155,6 +155,19 @@ fn family(s: &Suite, pmf_required: bool) -> (String, bool) {
 /// Transition; WPA2 and WPA3 Personal together are "WPA2/WPA3" (transition mode), Enterprise
 /// alike "WPA2/WPA3-Enterprise"; anything else joined with ", ".
 pub fn akm_label(akms: &[Suite], pmf_required: bool) -> String {
+    fn label((mut name, ft): (String, bool)) -> String {
+        if ft {
+            name.reserve_exact(3);
+            name.push_str("+FT");
+        }
+        name
+    }
+    // With a single suite there are no families to sort, merge or join.
+    if let [suite] = akms {
+        let mut name = label(family(suite, pmf_required));
+        name.shrink_to_fit();
+        return name;
+    }
     let mut fams: Vec<(String, bool)> = Vec::new();
     for a in akms {
         let (n, ft) = family(a, pmf_required);
@@ -175,7 +188,7 @@ pub fn akm_label(akms: &[Suite], pmf_required: bool) -> String {
     };
     merge("WPA2-Personal", "WPA3-Personal", "WPA2/WPA3");
     merge("WPA2-Enterprise", "WPA3-Enterprise", "WPA2/WPA3-Enterprise");
-    fams.iter().map(|(n, ft)| if *ft { format!("{n}+FT") } else { n.clone() }).collect::<Vec<_>>().join(", ")
+    fams.into_iter().map(label).collect::<Vec<_>>().join(", ")
 }
 
 fn akm_text(s: &Suite) -> String {

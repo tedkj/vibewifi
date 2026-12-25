@@ -57,8 +57,12 @@ impl Bss {
         // A driver's value, taken as is: no arithmetic on it may wrap.
         let primary = raw.freq_khz.saturating_add(500) / 1000;
         let (span, mut notes) = channel::span(band, primary, &ies);
-        let rates: Vec<u8> = if ies.rates.is_empty() { raw.rates.iter().map(|r| (r & 0x7F) as u8).collect() } else { ies.rates.clone() };
-        let phy = channel::phy(&ies, band, &rates);
+        let phy = if ies.rates.is_empty() {
+            let rates: Vec<u8> = raw.rates.iter().map(|r| (r & 0x7F) as u8).collect();
+            channel::phy(&ies, band, &rates)
+        } else {
+            channel::phy(&ies, band, &ies.rates)
+        };
         let sec = security::security(&ies, raw.capability & 0x0010 != 0);
         let mut all = ies.notes.clone();
         all.append(&mut notes);
@@ -143,24 +147,29 @@ impl Air {
     }
 
     /// `apply` before its ageing; the index is behind the list after it.
-    fn take(&mut self, list: Vec<RawBss>, now_ms: u64) {
-        // One entry per BSSID: the most recently heard (a BSS can be listed twice, once per PHY).
-        let mut newest: HashMap<Mac, (u64, RawBss)> = HashMap::with_capacity(list.len());
-        for r in list {
-            // An old timestamp stays old (the ageing below drops it); only a missing one or one
-            // more than 2 s ahead stands in as the read time.
-            let heard = filetime_ms(r.heard).filter(|&t| t <= now_ms + 2_000).map_or(now_ms, |t| t.min(now_ms));
-            match newest.get(&r.bssid) {
-                Some((t, _)) if *t >= heard => {}
-                _ => {
-                    newest.insert(r.bssid, (heard, r));
-                }
+    fn take(&mut self, mut list: Vec<RawBss>, now_ms: u64) {
+        // An old timestamp stays old. Use the read time for a missing or future timestamp.
+        let heard_at = |r: &RawBss| filetime_ms(r.heard).filter(|&t| t <= now_ms + 2_000).map_or(now_ms, |t| t.min(now_ms));
+
+        // Windows can list a BSSID once per PHY. Keep the newest row for each BSSID at the
+        // front of the list, so the temporary index holds only positions, not entire rows.
+        let mut slots = HashMap::with_capacity(list.len());
+        for i in 0..list.len() {
+            let next = slots.len();
+            let slot = *slots.entry(list[i].bssid).or_insert(next);
+            // A new BSSID takes the next free slot. On a tie the first row still wins.
+            if slot != i && (slot == next || heard_at(&list[i]) > heard_at(&list[slot])) {
+                list.swap(slot, i);
             }
         }
+        list.truncate(slots.len());
+        drop(slots);
         for b in &mut self.bss {
             b.listed = false;
         }
-        for (mac, (heard, raw)) in newest {
+        for raw in list {
+            let mac = raw.bssid;
+            let heard = heard_at(&raw);
             match self.at.get(&mac) {
                 Some(&i) => {
                     let b = &mut self.bss[i];
