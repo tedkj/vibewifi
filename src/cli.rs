@@ -178,8 +178,8 @@ const SCAN: Cmd = Cmd {
 
 const WATCH_RESULT: &str = concat!(
     "summary (the connection over the window: its network, signal range, roams and drops; never a neighbour's name), interface { alias, description, guid (with --private) }, window { from, to, scan_every_ms (null with --no-scan), connected_every_ms, not_watched_ms (how much of it nothing was read, most likely because the PC was asleep) }, scans, scan_failures (scans Windows did not make or answer), polls, ",
-    "connected { ssid (the network last joined, null when hidden or never connected), joined (how many networks the connection was on), samples (signal readings), signal_dbm { min, avg, max } (null without readings), below_70 (readings weaker than -70 dBm), roams [ { at, from_key, to_key, channel } ], roams_total, disconnects [ { from, to (null while still down at the end), duration_ms } ], disconnects_total, poll_errors }, ",
-    "networks [ { key, ssid, bssid, vendor, band, channel, samples, signal_dbm { min, avg, max, last }, first_heard, last_heard, gone_for [ { from, to } ] (not heard for over 25 s, the window's chart rule, time not watched left out; at most 20), gone_total, gone_at_end } ] (the matched ones heard by scans, strongest on average first; none with --no-scan), networks_total, more, untracked (networks heard past the 4096 a watch keeps numbers for), withheld."
+    "connected { ssid (the network last joined, null when hidden or never connected), joined (how many networks the connection was on), samples (signal readings), signal_dbm { min, avg, max } (null without readings), below_70 (readings weaker than -70 dBm), roams [ { at, from_key, to_key, channel (may come from Windows' cache) } ], roams_total, disconnects [ { from, to (null while still down at the end), duration_ms } ], disconnects_total, poll_errors }, ",
+    "networks [ { key, ssid, bssid, vendor, band, channel, samples, signal_dbm { min, avg, max, last }, first_heard, last_heard, gone_for [ { from, to } ] (not heard for over 25 s, the window's chart rule, time not watched left out; at most 20), gone_total, gone_at_end } ] (matched networks heard since the watch began, strongest on average first, none with --no-scan), networks_total, more, untracked (networks heard past the 4096 a watch keeps numbers for), withheld."
 );
 
 const WATCH: Cmd = Cmd {
@@ -1977,7 +1977,10 @@ impl Watch<'_> {
     /// Windows heard it), a gap when it had not been heard for over 25 s (`silences`).
     fn record_heard(&mut self, seen: &HashMap<Mac, usize>) {
         let private = self.private();
-        let mut heard: Vec<&Bss> = self.air.all().iter().filter(|b| b.listed && self.recorded.get(&b.raw.bssid).is_none_or(|&t| b.heard_ms > t)).filter(|b| matches(b, &self.a.filter, private)).collect();
+        // The cache can supply a channel for a roam, but a sighting before the watch
+        // is not a reading for its statistics or its samples file.
+        let from = self.from_ms.max(0) as u64;
+        let mut heard: Vec<&Bss> = self.air.all().iter().filter(|b| b.listed && b.heard_ms >= from && self.recorded.get(&b.raw.bssid).is_none_or(|&t| b.heard_ms > t)).filter(|b| matches(b, &self.a.filter, private)).collect();
         // First sight in a list: strongest first, ties by what is shown and the list's order
         // (never the address), so keys follow it.
         by_signal(&mut heard, seen);
