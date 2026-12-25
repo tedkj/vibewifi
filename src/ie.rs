@@ -440,31 +440,42 @@ fn eht_op(b: &[u8]) -> Result<EhtOp, String> {
 /// (802.11-2020 9.3.3.3 and the amendments' rows). Elements that may repeat (vendor-specific, AP
 /// Channel Report, Neighbor Report, Multiple BSSID, Transmit Power Envelope, ...) or are not read
 /// are not checked for a second copy: nothing of theirs is taken that a copy could contradict.
-fn once(id: u8, ext: Option<u8>) -> bool {
-    matches!(
-        (id, ext),
-        (EID_SSID | EID_RATES | EID_COUNTRY | EID_BSS_LOAD | EID_HT_CAP | EID_RSN | EID_EXT_RATES | EID_HT_OP | EID_VHT_CAP | EID_VHT_OP, _)
-            | (EID_EXT, Some(EXT_HE_CAP | EXT_HE_OP | EXT_EHT_OP | EXT_EHT_CAP))
-    )
+/// Each checked element has its own bit. Zero leaves repeatable elements untracked.
+fn singleton_bit(id: u8, ext: Option<u8>) -> u16 {
+    match (id, ext) {
+        (EID_SSID, _) => 1,
+        (EID_RATES, _) => 1 << 1,
+        (EID_COUNTRY, _) => 1 << 2,
+        (EID_BSS_LOAD, _) => 1 << 3,
+        (EID_HT_CAP, _) => 1 << 4,
+        (EID_RSN, _) => 1 << 5,
+        (EID_EXT_RATES, _) => 1 << 6,
+        (EID_HT_OP, _) => 1 << 7,
+        (EID_VHT_CAP, _) => 1 << 8,
+        (EID_VHT_OP, _) => 1 << 9,
+        (EID_EXT, Some(EXT_HE_CAP)) => 1 << 10,
+        (EID_EXT, Some(EXT_HE_OP)) => 1 << 11,
+        (EID_EXT, Some(EXT_EHT_OP)) => 1 << 12,
+        (EID_EXT, Some(EXT_EHT_CAP)) => 1 << 13,
+        _ => 0,
+    }
 }
 
 /// Every element of the blob that VibeWiFi reads.
 pub fn parse(blob: &[u8]) -> Ies {
     let (els, mut notes) = elements(blob);
     let mut ies = Ies::default();
-    let mut seen: Vec<(u8, Option<u8>)> = Vec::new();
+    let mut seen = 0u16;
     fn short(notes: &mut Vec<String>, id: u8, ext: Option<u8>, len: usize, want: usize) {
         notes.push(format!("{} too short ({len} bytes, at least {want}): not used", name(id, ext)));
     }
     for e in els {
-        let key = (e.id, e.ext);
-        if once(e.id, e.ext) {
-            if seen.contains(&key) {
-                notes.push(format!("{} sent twice: the first one counts", name(e.id, e.ext)));
-                continue;
-            }
-            seen.push(key);
+        let bit = singleton_bit(e.id, e.ext);
+        if seen & bit != 0 {
+            notes.push(format!("{} sent twice: the first one counts", name(e.id, e.ext)));
+            continue;
         }
+        seen |= bit;
         let b = e.body;
         match (e.id, e.ext) {
             (EID_SSID, _) => {
