@@ -299,6 +299,21 @@ struct St {
     check_rx: Option<Receiver<(u64, Rows)>>,
 }
 
+impl St {
+    fn set_connection(&mut self, reading: Result<Option<Conn>, Error>) {
+        self.conn_unknown = reading.is_err();
+        let next = reading.ok().flatten();
+        // A signal belongs only to the access point it was read for.
+        if next.is_none() || self.conn.as_ref().map(|c| c.bssid) != next.as_ref().map(|c| c.bssid) {
+            self.rssi = None;
+        }
+        self.conn = next;
+        if self.conn.is_some() {
+            self.joined = Some(self.epoch);
+        }
+    }
+}
+
 pub struct App {
     ui: Weak<AppWindow>,
     svc: Services,
@@ -693,6 +708,7 @@ impl App {
                             _ => None,
                         };
                         st.error = st.blocked.is_none().then(|| e.text());
+                        st.set_connection(Err(e));
                     }
                     Ok(list) => {
                         st.ifaces = list;
@@ -748,16 +764,8 @@ impl App {
                                     }
                                     None => {}
                                 }
-                                match rep.conn {
-                                    Some(Ok(c)) => {
-                                        st.conn = c;
-                                        st.conn_unknown = false;
-                                        if st.conn.is_some() {
-                                            st.joined = Some(st.epoch);
-                                        }
-                                    }
-                                    Some(Err(_)) => st.conn_unknown = true,
-                                    None => {}
+                                if let Some(reading) = rep.conn {
+                                    st.set_connection(reading);
                                 }
                             }
                         }
@@ -800,20 +808,7 @@ impl App {
         if epoch != st.epoch || st.iface != Some(iface) {
             return;
         }
-        match conn {
-            Ok(c) => {
-                st.conn = c;
-                st.conn_unknown = false;
-                if st.conn.is_some() {
-                    st.joined = Some(st.epoch);
-                }
-            }
-            Err(Error::Consent) => {
-                // Location access went while the window was open: the next scan says so.
-                st.conn_unknown = true;
-            }
-            Err(_) => st.conn_unknown = true,
-        }
+        st.set_connection(conn);
         match (rssi, st.conn.as_ref().map(|c| c.bssid)) {
             (Ok(Some(v)), Some(b)) => {
                 st.rssi = Some(v);
