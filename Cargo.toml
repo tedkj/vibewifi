@@ -100,3 +100,7 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Keep the renderer and other dependencies at their speed setting.
+[profile.release.package.vibewifi]
+opt-level = "s"
