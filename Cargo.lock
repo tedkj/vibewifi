@@ -4563,7 +4563,7 @@ dependencies = [
 
 [[package]]
 name = "vibewifi"
-version = "0.3.0"
+version = "0.8.0"
 dependencies = [
  "embed-resource",
  "i-slint-backend-testing",
